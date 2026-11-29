@@ -135,15 +135,6 @@ export default function BillingScreen() {
               </AppText>
             </Card>
           )}
-          {status?.verificationStatus === 'PURCHASE_RECONCILIATION_PENDING' && (
-            <Card>
-              <AppText accessibilityRole="alert">
-                Bazı eski satın alımların iade durumu henüz doğrulanamadı.
-                Mevcut bakiyeniz korunuyor. Yeniden ödeme yapmadan kontrol edin
-                veya destek ile iletişime geçin.
-              </AppText>
-            </Card>
-          )}
           <Card>
             <AppText variant="titleLarge">
               {workspace === 'BUSINESS'

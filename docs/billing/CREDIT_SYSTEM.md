@@ -257,8 +257,8 @@ kullanılmaz; [resmi v2 kimlik doğrulaması](https://www.revenuecat.com/docs/ap
 ayrı v2 anahtarı ister. Kod bu ayarlar yokken dış çağrı yapmaz; doğrulanamayan
 reversal için `PURCHASE_RECONCILIATION_PENDING` bildirir ve kredi/borcu korur.
 Bu durum doğrulanmış abonelik yenilemesini veya bağımsız yeni satın alımın
-teslimini engellemez. Yeni mobil ekranı bunu açıkça gösterir; eski istemciler
-mevcut string alanıyla uyumludur ve teyitsiz reversal kredisi alamaz.
+teslimini engellemez. API bu durumu mevcut string alanında bildirir; mevcut mobil
+ödeme akışı tekrar ödeme açmaz ve teyitsiz reversal kredisi alamaz.
 Bu görevde canlı değişken değerleri okunmadı ve yapılandırma değiştirilmedi.
 Normal subscription/consumable akışı ve imzalı
 webhook reversal'ı v2 kurulumuna bağımlı değildir.
@@ -361,6 +361,25 @@ incelemesinde hiçbir production adımı çalıştırılmadı.
 - DB yedeğine dönüş son çaredir ve ayrı olay yönetimi/onay gerektirir. Store'da
   gerçekleşmiş ödemeler DB restore ile geri alınmaz; yedekten sonra gelen
   satın alma/refund/tüketimler korunup yeniden uzlaştırılmadan trafik açılmaz.
+
+### Ayrı takip gerektiren mevcut mobil CI kusuru
+
+PR #56'nın ilk mobil-runtime değişikliği koşumunda ana mobil kontroller ve
+Android/iOS JS export geçti, fakat
+[compatibility işi](https://github.com/GorkemErtas/ekspersiz/actions/runs/46287008525)
+`Native fingerprint could not be determined` hatasıyla durdu. Fingerprint
+uyuşmazlığı bulunmadı: workflow development/OTA-disabled config ile runtime
+fingerprint resolver'ını çağırıyordu ve kullanılabilir runtime üretilemiyordu.
+Güvenlik kontrolü doğru biçimde başarısız kaldı; gevşetilmedi veya atlatılmadı.
+
+İsteğe bağlı UI kartı bu billing PR'ından çıkarıldı. Mobil runtime kaynakları
+master ile aynıdır; yalnızca ödeme regresyon testi eklendi. Değişmeyen mevcut
+classifier bu kapsamı `none` olarak belirler; fingerprint/native build/publish
+işlerinin planlı atlanması, fingerprint doğrulaması geçti diye sunulmaz.
+Gelecekteki UI/OTA PR'ı için CI'ya aynı sentetik, yayın yapmayan fingerprint
+config'ini iki checkout'a da veren düzeltme ve gerçek karşılaştırma regresyonu
+eklenmeli; placeholder hash, guard'ın kapatılması veya classifier gevşetmesi
+kullanılmamalıdır. Bu görevde workflow, classifier ve fingerprint guard değişmedi.
 
 ## Yerel doğrulama
 
