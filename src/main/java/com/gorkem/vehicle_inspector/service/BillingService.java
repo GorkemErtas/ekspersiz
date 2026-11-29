@@ -36,6 +36,7 @@ import java.util.Set;
 
 @Service
 public class BillingService {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(BillingService.class);
     @Autowired
     private CreditWalletService creditWallets;
 
@@ -47,6 +48,9 @@ public class BillingService {
 
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate billingJdbc;
+
+    @Autowired
+    private com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient purchaseStates;
 
     private final UserRepository userRepository;
     private final BillingSubscriptionRepository subscriptionRepository;
@@ -108,7 +112,7 @@ public class BillingService {
     public BillingOverviewResponse sync(String email) {
         User user = userRepository.findByEmailForUpdate(email.trim().toLowerCase())
                 .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
-        String verification = syncUser(user);
+        String verification = syncUser(user,true);
         return buildOverview(user, verification);
     }
 
@@ -140,19 +144,42 @@ public class BillingService {
         String creditProduct = textOrNull(event.path("product_id"));
         boolean consumable = com.gorkem.vehicle_inspector.service.billing.CreditCatalog.find(creditProduct) != null
                 || (creditProduct != null && Set.of("analysis_1", "analysis_3", "analysis_10").contains(creditProduct));
-        if (creditWallets != null && consumable && Set.of("NON_RENEWING_PURCHASE", "CANCELLATION").contains(eventType)) {
+        if (billingJdbc!=null && !sandbox && Set.of("INITIAL_PURCHASE","RENEWAL").contains(eventType)
+                && creditProduct!=null && BillingProduct.fromProductId(creditProduct).isPresent()) {
+            String transaction=textOrNull(event.path("transaction_id")),original=textOrNull(event.path("original_transaction_id"));
+            String store=textOrNull(event.path("store")); long purchased=event.path("purchased_at_ms").asLong(0);
+            if (transaction!=null && original!=null && store!=null && purchased>0) {
+                store=store.toLowerCase(java.util.Locale.ROOT);
+                var at=java.sql.Timestamp.from(Instant.ofEpochMilli(purchased));
+                billingJdbc.update("INSERT INTO credit_subscription_receipts(environment,store,transaction_id,original_transaction_id,product_id,purchased_at) VALUES ('PRODUCTION',?,?,?,?,?) ON CONFLICT DO NOTHING",
+                        store,transaction,original,creditProduct,at);
+                if (!Boolean.TRUE.equals(billingJdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_subscription_receipts WHERE environment='PRODUCTION' AND store=? AND transaction_id=? AND original_transaction_id=? AND product_id=? AND purchased_at=?)",
+                        Boolean.class,store,transaction,original,creditProduct,at)))
+                    throw new InvalidBillingWebhookException("Abonelik dönem kimliği uyuşmuyor.");
+            }
+        }
+        if (creditWallets != null && consumable && Set.of("NON_RENEWING_PURCHASE", "CANCELLATION", "REFUND_REVERSED").contains(eventType)) {
             // Only the exact authenticated provider customer may receive a consumable; never walk aliases.
             User buyer=userRepository.findByBillingCustomerIdForUpdate(appUserId).orElse(null);
             boolean refund = "CANCELLATION".equals(eventType);
+            boolean purchase = "NON_RENEWING_PURCHASE".equals(eventType);
             // Refunds must still reach sandbox tombstones after authorization removal/deletion.
             // They can never address production or unclassified historical rows.
-            if (sandbox && !refund && !sandboxPolicy.allowsPurchase(buyer, creditProduct)) return;
-            if (buyer==null && !"CANCELLATION".equals(eventType))
+            if (sandbox && purchase && !sandboxPolicy.allowsPurchase(buyer, creditProduct)) return;
+            if (buyer==null && purchase)
                 throw new InvalidBillingWebhookException("Satın alma müşterisi bulunamadı.");
             long purchasedMillis=event.path("purchased_at_ms").asLong(0);
-            creditWallets.purchase(buyer,creditProduct,requiredText(event,"transaction_id"),
-                    purchasedMillis>0?toLocalDateTime(Instant.ofEpochMilli(purchasedMillis)):null,
-                    refund, sandbox);
+            long eventMillis=event.path("event_timestamp_ms").asLong(0);
+            if ("REFUND_REVERSED".equals(eventType) && eventMillis<=0)
+                throw new InvalidBillingWebhookException("İade geri alma olayının zamanı eksik.");
+            LocalDateTime purchasedAt=purchasedMillis>0?toLocalDateTime(Instant.ofEpochMilli(purchasedMillis)):null;
+            if (eventMillis>0) {
+                creditWallets.purchaseEvent(buyer,creditProduct,requiredText(event,"transaction_id"),
+                        purchasedAt,eventType,sandbox,Instant.ofEpochMilli(eventMillis));
+            } else {
+                // Compatibility for older deliveries; these cannot overwrite newer ordered events.
+                creditWallets.purchase(buyer,creditProduct,requiredText(event,"transaction_id"),purchasedAt,refund,sandbox);
+            }
             webhookEventRepository.save(new BillingWebhookEvent(eventId,eventType,appUserId,LocalDateTime.now(clock),environment));
             return;
         }
@@ -202,7 +229,12 @@ public class BillingService {
     }
 
     private String syncUser(User user) {
+        return syncUser(user,false);
+    }
+
+    private String syncUser(User user,boolean verifyMissingRefundState) {
         String billingCustomerId = user.ensureBillingCustomerId();
+        Instant syncStartedAt=billingJdbc==null?null:billingJdbc.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
         RevenueCatCustomer customer = revenueCatClient.getCustomer(
                 billingCustomerId
         );
@@ -231,6 +263,29 @@ public class BillingService {
                 .findByUserId(user.getId())
                 .orElseGet(() -> new BillingSubscription(user));
 
+        // Additional v2 reads are limited to manual sync and precede its financial locks.
+        // Webhook/TRANSFER transactions retain the existing v1 read path.
+        Set<String> verifiedReversals=new java.util.HashSet<>();
+        boolean reconciliationPending=false;
+        if (creditWallets!=null && billingJdbc!=null) {
+            for(var purchase:customer.purchases()) {
+                if (purchase.refunded() || (purchase.sandbox() && !sandboxPolicy.allowsPurchase(user,purchase.productId()))) continue;
+                boolean localRefund=Boolean.TRUE.equals(billingJdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_purchases WHERE transaction_id=? AND product_id=? AND account_id IS NOT NULL AND refunded AND (environment=? OR (environment='LEGACY' AND NOT ?)))",
+                        Boolean.class,purchase.transactionId(),purchase.productId(),purchase.sandbox()?"SANDBOX":"PRODUCTION",purchase.sandbox()));
+                if (!localRefund) continue;
+                if (customer.observedAt()==null) { reconciliationPending=true; continue; }
+                if (!purchase.refundStateKnown() && !verifyMissingRefundState) { reconciliationPending=true; continue; }
+                try {
+                    if (purchase.refundStateKnown()
+                            || purchaseStates.currentState(purchase)==com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient.State.OWNED)
+                        verifiedReversals.add((purchase.sandbox()?"SANDBOX:":"PRODUCTION:")+purchase.transactionId());
+                } catch(com.gorkem.vehicle_inspector.exception.BillingProviderException unavailable) {
+                    // An unrelated old refund must not block a paid renewal or a new purchase.
+                    reconciliationPending=true;
+                }
+            }
+        }
+
         if (selected.isPresent()) {
             applyActiveSubscription(
                     user,
@@ -251,11 +306,24 @@ public class BillingService {
         // Authorization and wallets use JDBC in this same transaction; expose the verified source before reading it.
         subscriptionRepository.flush();
         if (creditWallets != null) {
+            // Take all receipt transaction locks before touching any wallet/shared period.
+            // A concurrent refund on an aliased customer's original wallet must not invert this order.
+            creditWallets.lockPurchases(customer.purchases().stream().map(RevenueCatPurchase::transactionId).toList());
+            if (selected.isPresent()) creditWallets.refreshSubscription(user);
             for (RevenueCatPurchase purchase : customer.purchases()) {
                 if (purchase.sandbox() && !purchase.refunded()
                         && !sandboxPolicy.allowsPurchase(user, purchase.productId())) continue;
-                creditWallets.purchase(user,purchase.productId(),purchase.transactionId(),
-                        toLocalDateTime(purchase.purchasedAt()),purchase.refunded(),purchase.sandbox());
+                if (purchase.refunded() && purchase.refundedAt()!=null) {
+                    creditWallets.purchaseEvent(user,purchase.productId(),purchase.transactionId(),
+                            toLocalDateTime(purchase.purchasedAt()),"CANCELLATION",purchase.sandbox(),purchase.refundedAt());
+                } else if (!purchase.refunded() && customer.observedAt()!=null && syncStartedAt!=null
+                        && (purchase.refundStateKnown() || verifiedReversals.contains((purchase.sandbox()?"SANDBOX:":"PRODUCTION:")+purchase.transactionId()))) {
+                    creditWallets.reconcilePurchase(user,purchase.productId(),purchase.transactionId(),
+                            toLocalDateTime(purchase.purchasedAt()),purchase.sandbox(),customer.observedAt(),syncStartedAt);
+                } else {
+                    creditWallets.purchase(user,purchase.productId(),purchase.transactionId(),
+                            toLocalDateTime(purchase.purchasedAt()),purchase.refunded(),purchase.sandbox());
+                }
             }
         }
         boolean sandboxRejected = customer.subscriptions().stream()
@@ -266,7 +334,8 @@ public class BillingService {
                             .map(product -> selected.isEmpty()
                                     || product.getPlan().ordinal() > selected.get().product().getPlan().ordinal())
                             .orElse(false));
-        return sandboxRejected ? "SANDBOX_REJECTED"
+        if (reconciliationPending) LOG.warn("RevenueCat purchase reconciliation pending; existing refund state retained");
+        return sandboxRejected ? "SANDBOX_REJECTED" : reconciliationPending ? "PURCHASE_RECONCILIATION_PENDING"
                 : selected.isPresent() ? "VERIFIED" : "NO_ACTIVE_SUBSCRIPTION";
     }
 
@@ -278,6 +347,18 @@ public class BillingService {
     ) {
         RevenueCatSubscription providerSubscription =
                 selected.subscription();
+        boolean samePeriod=providerSubscription.purchasedAt().equals(billingSubscription.getPeriodPurchasedAt())
+                && providerSubscription.productId().equals(billingSubscription.getProductId())
+                && providerSubscription.sandbox()==billingSubscription.isSandbox()
+                && java.util.Objects.equals(providerSubscription.store(),billingSubscription.getStore());
+        String transactionId=providerSubscription.storeTransactionId();
+        String originalId=providerSubscription.originalTransactionId();
+        if (samePeriod && transactionId==null) transactionId=billingSubscription.getStoreTransactionId();
+        if (samePeriod && originalId==null) originalId=billingSubscription.getOriginalTransactionId();
+        if (creditWallets!=null && !providerSubscription.sandbox()
+                && (transactionId==null || transactionId.isBlank() || providerSubscription.store()==null || providerSubscription.store().isBlank()))
+            throw new com.gorkem.vehicle_inspector.exception.BillingProviderException(
+                    "Aboneliğin mağaza işlem kimliği doğrulanamadı. Mevcut kredi haklarınız korunuyor; lütfen yeniden kontrol edin.",null);
         LocalDateTime startedAt = toLocalDateTime(
                 providerSubscription.purchasedAt()
         );
@@ -306,6 +387,7 @@ public class BillingService {
                 managementUrl,
                 LocalDateTime.now(clock)
         );
+        billingSubscription.updateTransactionIdentity(transactionId,originalId,providerSubscription.purchasedAt());
     }
 
     private void expireSubscription(

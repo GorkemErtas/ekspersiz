@@ -37,7 +37,8 @@ class CreditWalletPersistenceTest {
     <T> T inTx(Supplier<T> action) {return tx.execute(status -> action.get());}
     void run(Runnable action) {tx.executeWithoutResult(status -> action.run());}
     LocalDateTime now(){return LocalDateTime.now(clock);}
-    @BeforeAll void schema() throws Exception {
+    @BeforeAll void schema() throws Exception { schema(20); }
+    void schema(int lastVersion) throws Exception {
         String url=System.getProperty("credit.test.jdbc-url");
         var ds=new DriverManagerDataSource(url,System.getProperty("credit.test.username","credit_test"),"");
         var admin=new JdbcTemplate(ds);
@@ -45,7 +46,7 @@ class CreditWalletPersistenceTest {
         ds=new DriverManagerDataSource(url+"?currentSchema=credit_wallet_test,public",System.getProperty("credit.test.username","credit_test"),"");
         jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
         // V1 is a pg_dump with explicit public names. Rewrite ONLY the isolated test schema.
-        for (int n=1;n<=18;n++) {
+        for (int n=1;n<=lastVersion;n++) {
             final int version=n;
             Path file;
             try(var paths=Files.list(Path.of("src/main/resources/db/migration"))) {
@@ -61,6 +62,12 @@ class CreditWalletPersistenceTest {
                 jdbc.execute("INSERT INTO analysis_usages(user_id,started_at) VALUES (8001,CURRENT_TIMESTAMP),(8001,CURRENT_TIMESTAMP)");
                 for (int i=0;i<4;i++) jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (8001,?,'Test','Car',2024,0,FALSE,FALSE)","LEGACY"+i);
             }
+            Map<String,Object> walletBefore=Map.of(),purchaseBefore=Map.of();
+            if (version==19) {
+                jdbc.update("UPDATE credit_wallets SET debt=2 WHERE account_id='user:8001' AND resource='ANALYSIS'");
+                walletBefore=jdbc.queryForMap("SELECT permanent,periodic,debt,period_start,period_end FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'");
+                purchaseBefore=jdbc.queryForMap("SELECT transaction_id,customer_id,account_id,quantity,refunded,environment FROM credit_purchases WHERE transaction_id='legacy-transaction'");
+            }
             jdbc.execute(sql);
             if (version==14) {
                 assertEquals(5L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
@@ -73,12 +80,20 @@ class CreditWalletPersistenceTest {
                 assertEquals(5L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
                 assertEquals("LEGACY",jdbc.queryForObject("SELECT environment FROM credit_purchases WHERE transaction_id='legacy-transaction'",String.class));
             }
+            if (version==19) {
+                assertEquals(walletBefore,jdbc.queryForMap("SELECT permanent,periodic,debt,period_start,period_end FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'"));
+                assertEquals(purchaseBefore,jdbc.queryForMap("SELECT transaction_id,customer_id,account_id,quantity,refunded,environment FROM credit_purchases WHERE transaction_id='legacy-transaction'"));
+                assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods",Integer.class));
+                assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM billing_subscriptions WHERE store_transaction_id IS NOT NULL",Integer.class));
+            }
         }
         service=new CreditWalletService(jdbc,clock);
     }
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE credit_accounts,users,business_accounts CASCADE");
+        jdbc.execute("TRUNCATE credit_accounts,users,business_accounts,credit_subscription_periods,credit_subscription_cutover_rights,credit_subscription_legacy_allocations,credit_subscription_receipts,credit_subscription_period_identity CASCADE");
         clock.instant=Instant.parse("2026-10-19T10:00:00Z");
+        // Fixtures below model purchases after the new writer was installed.
+        jdbc.update("UPDATE credit_subscription_cutover SET installed_at=?",java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(31))));
         user=createUser(9001);other=createUser(9002);
         service=new CreditWalletService(jdbc,clock,
                 new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
@@ -147,6 +162,8 @@ class CreditWalletPersistenceTest {
         jdbc.update("UPDATE users SET subscription_plan='BUSINESS',subscription_started_at=?,subscription_expires_at=? WHERE id=?",now().minusDays(3),now().plusDays(27),user.getId());
         jdbc.update("INSERT INTO business_accounts(id,company_name,created_at) VALUES (77,'Test',?)",now());
         jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (77,?,'OWNER',?),(77,?,'MEMBER',?)",user.getId(),now(),other.getId(),now());
+        jdbc.update("INSERT INTO billing_subscriptions(user_id,product_id,status,store,auto_renewing,sandbox,current_period_started_at,current_period_ends_at,last_synced_at,store_transaction_id,period_purchased_at) VALUES (?,'eksper_business_monthly:monthly','ACTIVE','play_store',TRUE,FALSE,?,?,?,'company-period-1',?)",
+                user.getId(),now().minusDays(3),now().plusDays(27),now(),java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(3))));
     }
 
     BusinessBillingPolicy testCompany() {
@@ -171,8 +188,7 @@ class CreditWalletPersistenceTest {
         jdbc.update("INSERT INTO vehicles(business_account_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (77,'COMPANY01','Test','Car',2024,0,FALSE,FALSE)");
         assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(user,77));
         assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(other,77)); // MEMBER is personally FREE.
-        if (!sandbox) jdbc.update("INSERT INTO billing_subscriptions(user_id,status,sandbox,auto_renewing,last_synced_at) VALUES (?,'CANCELLED',FALSE,FALSE,?)",user.getId(),now());
-        else jdbc.update("UPDATE billing_subscriptions SET status='CANCELLED',auto_renewing=FALSE WHERE user_id=?",user.getId());
+        jdbc.update("UPDATE billing_subscriptions SET status='CANCELLED',auto_renewing=FALSE WHERE user_id=?",user.getId());
         assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(other,77));
         jdbc.update("UPDATE users SET subscription_expires_at=? WHERE id=?",now(),user.getId());
         assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_EXPIRED,policy.workspaceAccess(user,77));
@@ -254,7 +270,7 @@ class CreditWalletPersistenceTest {
         assertFalse(policy.allowsSandboxSubscription(user));
         assertThrows(org.springframework.dao.DataAccessException.class,
                 () -> jdbc.update("UPDATE business_accounts SET sandbox=TRUE WHERE id=77"));
-        jdbc.update("INSERT INTO billing_subscriptions(user_id,status,sandbox,auto_renewing,last_synced_at) VALUES (?,'ACTIVE',TRUE,TRUE,?)",user.getId(),now());
+        jdbc.update("UPDATE billing_subscriptions SET status='ACTIVE',sandbox=TRUE,auto_renewing=TRUE WHERE user_id=?",user.getId());
         assertFalse(policy.companyEntitlementActive(77));
         assertThrows(WorkspaceAccessDeniedException.class,() -> policy.requireCompanyAccess(other,77));
         assertEquals(0,balance(user,"ANALYSIS"));
@@ -406,12 +422,14 @@ class CreditWalletPersistenceTest {
         assertEquals(104,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
         assertEquals(0,balance(user,"ANALYSIS"));
         jdbc.update("UPDATE users SET subscription_started_at=?,subscription_expires_at=? WHERE id=?",now(),now().plusMonths(1),user.getId());
+        jdbc.update("UPDATE billing_subscriptions SET store_transaction_id='company-period-2',period_purchased_at=? WHERE user_id=?",java.sql.Timestamp.from(clock.instant),user.getId());
         assertEquals(105,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
         assertEquals(105,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
     }
     @Test void lastCompanyCreditCannotBeSpentTwice() throws Exception {
         company();run(() -> service.account(user,true));
         jdbc.update("UPDATE credit_wallets SET periodic=1 WHERE account_id='business:77' AND resource='ANALYSIS'");
+        jdbc.update("UPDATE credit_subscription_periods SET remaining=1 WHERE resource='ANALYSIS'");
         var pool=Executors.newFixedThreadPool(2);var gate=new CountDownLatch(1);
         try {
             List<Future<Boolean>> results=new ArrayList<>();

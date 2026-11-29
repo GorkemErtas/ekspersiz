@@ -292,6 +292,34 @@ class BillingServiceTest {
     }
 
     @Test
+    void refundReversalIsOrderedAndDelegatedWithoutWalkingAliasesOrCallingTheProvider() {
+        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        ReflectionTestUtils.setField(service,"creditWallets",credits);
+        service.processRevenueCatWebhook("secret",null,"""
+            {"event":{"id":"reverse-event","type":"REFUND_REVERSED","environment":"PRODUCTION",
+            "app_user_id":"deleted-customer","aliases":["foreign-customer"],"product_id":"eksper_analysis_5",
+            "transaction_id":"store-order","event_timestamp_ms":1792400400000}}
+            """);
+        verify(credits).purchaseEvent(isNull(),eq("eksper_analysis_5"),eq("store-order"),isNull(),
+                eq("REFUND_REVERSED"),eq(false),eq(Instant.ofEpochMilli(1792400400000L)));
+        verifyNoInteractions(revenueCatClient);
+        verify(users,never()).findByBillingCustomerIdForUpdate("foreign-customer");
+    }
+
+    @Test
+    void refundReversalWithoutProviderTimestampCannotChangeCredits() {
+        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        ReflectionTestUtils.setField(service,"creditWallets",credits);
+        assertThrows(com.gorkem.vehicle_inspector.exception.InvalidBillingWebhookException.class,() ->
+                service.processRevenueCatWebhook("secret",null,"""
+                    {"event":{"id":"invalid-reversal","type":"REFUND_REVERSED","environment":"PRODUCTION",
+                    "product_id":"eksper_analysis_5","transaction_id":"store-order"}}
+                    """));
+        verifyNoInteractions(credits);
+        verify(webhookEvents,never()).save(any());
+    }
+
+    @Test
     void sandboxWebhookCannotGrantOrRefundProductionCredits() {
         var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
@@ -477,6 +505,7 @@ class BillingServiceTest {
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(
                 new RevenueCatCustomer(List.of(), List.of(testPurchase, realPurchase), null));
         service.sync(user.getEmail());
+        verify(credits).lockPurchases(List.of("test-order","real-order"));
         verify(credits).purchase(eq(user), eq("eksper_analysis_5"), eq("real-order"), any(), eq(false), eq(false));
         verifyNoMoreInteractions(credits);
     }

@@ -65,7 +65,9 @@ public class RevenueCatClient {
                 );
             }
 
-            return parseCustomer(body.path("subscriber"));
+            Instant observedAt=body.path("request_date_ms").isIntegralNumber()
+                    ? Instant.ofEpochMilli(body.path("request_date_ms").asLong()) : parseInstant(body.path("request_date"));
+            return parseCustomer(body.path("subscriber"),observedAt);
         } catch (BillingProviderException exception) {
             throw exception;
         } catch (RestClientException exception) {
@@ -76,7 +78,7 @@ public class RevenueCatClient {
         }
     }
 
-    private RevenueCatCustomer parseCustomer(JsonNode subscriber) {
+    private RevenueCatCustomer parseCustomer(JsonNode subscriber,Instant observedAt) {
         List<RevenueCatSubscription> subscriptions = new ArrayList<>();
         JsonNode subscriptionNodes = subscriber.path("subscriptions");
 
@@ -94,7 +96,9 @@ public class RevenueCatClient {
                         value.hasNonNull("billing_issues_detected_at"),
                         value.hasNonNull("refunded_at"),
                         sandbox(value),
-                        textOrNull(value.path("store"))
+                        textOrNull(value.path("store")),
+                        textOrNull(value.path("store_transaction_id")),
+                        textOrNull(value.path("original_transaction_id"))
                 ));
             }
         }
@@ -119,7 +123,9 @@ public class RevenueCatClient {
                             parseInstant(value.path("purchase_date")),
                             sandbox(value),
                             textOrNull(value.path("store")),
-                            value.hasNonNull("refunded_at")
+                            value.hasNonNull("refunded_at"),
+                            parseInstant(value.path("refunded_at")),
+                            value.has("refunded_at")
                     ));
                 }
             }
@@ -129,7 +135,8 @@ public class RevenueCatClient {
                 List.copyOf(subscriptions),
                 List.copyOf(purchases),
                 textOrNull(subscriber.path("management_url")),
-                textOrNull(subscriber.path("original_app_user_id"))
+                textOrNull(subscriber.path("original_app_user_id")),
+                observedAt
         );
     }
 
