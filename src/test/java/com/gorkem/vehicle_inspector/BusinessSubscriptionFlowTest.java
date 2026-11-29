@@ -42,6 +42,7 @@ class BusinessSubscriptionFlowTest {
         ReflectionTestUtils.setField(user, "id", 1L);
         when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
         when(users.findByEmailForUpdate(user.getEmail())).thenReturn(Optional.of(user));
+        when(users.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
         when(members.findByUserId(1L)).thenAnswer(i -> Optional.ofNullable(membership.get()));
         when(members.existsByUserId(1L)).thenAnswer(i -> membership.get() != null);
         when(members.saveAndFlush(any())).thenAnswer(i -> { membership.set(i.getArgument(0)); return membership.get(); });
@@ -60,6 +61,7 @@ class BusinessSubscriptionFlowTest {
         var context = new BusinessContextService(users, members, plans);
         var billing = new BillingService(users, subscriptions, mock(BillingWebhookEventRepository.class), plans,
                 provider, mock(RevenueCatWebhookVerifier.class), new ObjectMapper(), clock);
+        BillingTestSupport.unit(billing);
         var business = new BusinessAccountService(companies, members, users, plans);
         var policy = mock(com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy.class);
         when(policy.allowsSandboxSubscription(user)).thenReturn(true);

@@ -26,7 +26,7 @@ public class RevenueCatClient {
     private final String secretApiKey;
 
     public RevenueCatClient(
-            RestTemplate restTemplate,
+            @org.springframework.beans.factory.annotation.Qualifier("revenueCatRestTemplate") RestTemplate restTemplate,
             @Value("${application.billing.revenuecat.base-url}")
             String baseUrl,
             @Value("${application.billing.revenuecat.secret-api-key:}")
@@ -73,7 +73,7 @@ public class RevenueCatClient {
         } catch (RestClientException exception) {
             throw new BillingProviderException(
                     "Abonelik bilgisi şu anda doğrulanamıyor.",
-                    exception
+                    null
             );
         }
     }

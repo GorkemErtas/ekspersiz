@@ -58,6 +58,7 @@ class BillingServiceTest {
         lenient().when(users.findByEmail("test@example.com"))
                 .thenReturn(Optional.of(user));
         lenient().when(users.findByEmailForUpdate(anyString())).thenAnswer(i -> users.findByEmail(i.getArgument(0)));
+        lenient().when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         lenient().when(users.findByBillingCustomerIdForUpdate(any())).thenAnswer(i -> users.findByBillingCustomerId(i.getArgument(0)));
         lenient().when(subscriptions.findByUserId(7L))
                 .thenReturn(Optional.empty());
@@ -74,6 +75,7 @@ class BillingServiceTest {
                 new ObjectMapper(),
                 CLOCK
         );
+        BillingTestSupport.unit(service);
     }
 
     @Test
@@ -235,6 +237,8 @@ class BillingServiceTest {
                 .thenReturn(Optional.of(user));
         when(users.findByBillingCustomerId(destination.getBillingCustomerId()))
                 .thenReturn(Optional.of(destination));
+        when(users.findByEmailForUpdate(destination.getEmail())).thenReturn(Optional.of(destination));
+        when(users.findByIdForUpdate(8L)).thenReturn(Optional.of(destination));
         when(subscriptions.findByUserId(8L)).thenReturn(Optional.empty());
         when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
                 .thenReturn(new RevenueCatCustomer(List.of(), List.of(), null));
@@ -506,7 +510,7 @@ class BillingServiceTest {
                 new RevenueCatCustomer(List.of(), List.of(testPurchase, realPurchase), null));
         service.sync(user.getEmail());
         verify(credits).lockPurchases(List.of("test-order","real-order"));
-        verify(credits).purchase(eq(user), eq("eksper_analysis_5"), eq("real-order"), any(), eq(false), eq(false));
+        verify(credits).reconcilePurchaseState(eq(user),eq("eksper_analysis_5"),eq("real-order"),any(),eq(false),isNull(),any(),eq(false));
         verifyNoMoreInteractions(credits);
     }
 

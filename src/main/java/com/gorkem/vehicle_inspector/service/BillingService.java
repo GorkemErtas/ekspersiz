@@ -52,6 +52,22 @@ public class BillingService {
     @Autowired
     private com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient purchaseStates;
 
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired private com.gorkem.vehicle_inspector.service.billing.BillingReconciliationStore reconciliation;
+    private <T> T transaction(java.util.function.Supplier<T> work) {
+        var tx=new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.setTimeout(15);
+        return tx.execute(status -> {
+            if(billingJdbc!=null) billingJdbc.execute("SET LOCAL lock_timeout='3s'");
+            return work.get();
+        });
+    }
+    private void requireOutsideTransaction() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+            throw new IllegalStateException("RevenueCat reconciliation must start outside a database transaction");
+    }
+
     private final UserRepository userRepository;
     private final BillingSubscriptionRepository subscriptionRepository;
     private final BillingWebhookEventRepository webhookEventRepository;
@@ -108,21 +124,36 @@ public class BillingService {
         return buildOverview(user);
     }
 
-    @Transactional
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NEVER)
     public BillingOverviewResponse sync(String email) {
-        User user = userRepository.findByEmailForUpdate(email.trim().toLowerCase())
-                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
-        String verification = syncUser(user,true);
-        return buildOverview(user, verification);
+        requireOutsideTransaction();
+        String normalized=email.trim().toLowerCase(java.util.Locale.ROOT);
+        var result=reconcileResult(normalized,false);
+        return transaction(() -> buildOverview(userRepository.findByIdForUpdate(result.userId())
+                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı.")),result.status()));
     }
 
-    @Transactional
-    public void processRevenueCatWebhook(
-            String authorization,
-            String signature,
-            String rawBody
-    ) {
-        webhookVerifier.verify(authorization, signature, rawBody);
+    public String reconcileScheduled(long userId) {
+        requireOutsideTransaction();
+        String email=transaction(() -> userRepository.findById(userId).map(User::getEmail).orElse(null));
+        return email==null?"USER_REMOVED":reconcile(email,true);
+    }
+
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NEVER)
+    public void processRevenueCatWebhook(String authorization,String signature,String rawBody) {
+        requireOutsideTransaction();
+        webhookVerifier.verify(authorization,signature,rawBody);
+        List<String> emails=transaction(() -> registerWebhook(rawBody));
+        for(String email:emails) {
+            try { reconcile(email); }
+            catch(RuntimeException unavailable) {
+                // Event receipt and retry intent have committed. Never log provider payloads or identities.
+                LOG.warn("Billing webhook accepted; reconciliation deferred");
+            }
+        }
+    }
+
+    private List<String> registerWebhook(String rawBody) {
         JsonNode event = parseEvent(rawBody);
         String eventId = requiredText(event, "id");
 
@@ -139,7 +170,7 @@ public class BillingService {
             billingJdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", Object.class,
                     "billing-event:" + environment + ":" + eventId);
         }
-        if (webhookEventRepository.existsByProviderEventIdAndEnvironmentIn(eventId, List.of(environment, "LEGACY"))) return;
+        if (webhookEventRepository.existsByProviderEventIdAndEnvironmentIn(eventId, List.of(environment, "LEGACY"))) return List.of();
 
         String creditProduct = textOrNull(event.path("product_id"));
         boolean consumable = com.gorkem.vehicle_inspector.service.billing.CreditCatalog.find(creditProduct) != null
@@ -165,7 +196,7 @@ public class BillingService {
             boolean purchase = "NON_RENEWING_PURCHASE".equals(eventType);
             // Refunds must still reach sandbox tombstones after authorization removal/deletion.
             // They can never address production or unclassified historical rows.
-            if (sandbox && purchase && !sandboxPolicy.allowsPurchase(buyer, creditProduct)) return;
+            if (sandbox && purchase && !sandboxPolicy.allowsPurchase(buyer, creditProduct)) return List.of();
             if (buyer==null && purchase)
                 throw new InvalidBillingWebhookException("Satın alma müşterisi bulunamadı.");
             long purchasedMillis=event.path("purchased_at_ms").asLong(0);
@@ -180,22 +211,27 @@ public class BillingService {
                 // Compatibility for older deliveries; these cannot overwrite newer ordered events.
                 creditWallets.purchase(buyer,creditProduct,requiredText(event,"transaction_id"),purchasedAt,refund,sandbox);
             }
+            if(buyer!=null) reconciliation.signal(buyer.getId(),eventInstant(event),!sandbox);
+            reconciliation.metadata(new RevenueCatPurchase(creditProduct,requiredText(event,"transaction_id"),
+                    purchasedMillis>0?Instant.ofEpochMilli(purchasedMillis):null,sandbox,
+                    textOrNull(event.path("store"))==null?null:textOrNull(event.path("store")).toLowerCase(java.util.Locale.ROOT)),false);
             webhookEventRepository.save(new BillingWebhookEvent(eventId,eventType,appUserId,LocalDateTime.now(clock),environment));
-            return;
+            return List.of();
         }
 
         if (sandbox && !"TRANSFER".equals(eventType)) {
             // Never authorize by aliases or subscriber attributes. A webhook is a signal;
             // the canonical customer's current receipt is reverified via the secret API.
             User buyer = userRepository.findByBillingCustomerIdForUpdate(appUserId).orElse(null);
-            if (buyer == null) return;
+            if (buyer == null) return List.of();
             if (!sandboxPolicy.allows(buyer)
-                    && (businessBilling == null || !businessBilling.sandboxSubscription(buyer))) return;
-            syncUser(buyer); // Includes expiry/refund/revocation for previously authorized accounts.
+                    && (businessBilling == null || !businessBilling.sandboxSubscription(buyer))) return List.of();
+            reconciliation.signal(buyer.getId(),eventInstant(event),false);
             webhookEventRepository.save(new BillingWebhookEvent(eventId, eventType, appUserId, LocalDateTime.now(clock), environment));
-            return;
+            return List.of(buyer.getEmail());
         }
 
+        List<String> emails=new ArrayList<>();
         if (!"TEST".equals(eventType)) {
             List<User> users = findWebhookUsers(event);
             if ("NON_RENEWING_PURCHASE".equals(eventType)) {
@@ -215,7 +251,10 @@ public class BillingService {
                             user, productId, transactionId));
                 }
             } else {
-                users.forEach(this::syncUser);
+                for(User target:users) {
+                    reconciliation.signal(target.getId(),eventInstant(event),!sandbox);
+                    emails.add(target.getEmail());
+                }
             }
         }
 
@@ -226,18 +265,83 @@ public class BillingService {
                 LocalDateTime.now(clock),
                 environment
         ));
+        return emails;
     }
 
-    private String syncUser(User user) {
-        return syncUser(user,false);
+    private static String purchaseKey(RevenueCatPurchase purchase) {
+        return (purchase.sandbox()?"SANDBOX:":"PRODUCTION:")+purchase.transactionId();
+    }
+    private Instant eventInstant(JsonNode event) {
+        long millis=event.path("event_timestamp_ms").asLong(0);
+        return millis>0?Instant.ofEpochMilli(millis):null;
+    }
+    private record Prepared(long userId,String customerId,com.gorkem.vehicle_inspector.service.billing.BillingReconciliationStore.Attempt attempt) {}
+    private record Reconciled(long userId,String status) {}
+    private String reconcile(String email) {
+        return reconcile(email,false);
+    }
+    private String reconcile(String email,boolean dueOnly) {
+        return reconcileResult(email,dueOnly).status();
+    }
+    private Reconciled reconcileResult(String email,boolean dueOnly) {
+        Prepared prepared=transaction(() -> {
+            User user=userRepository.findByEmailForUpdate(email).orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
+            String customerId=user.ensureBillingCustomerId(); userRepository.save(user);
+            var attempt=dueOnly?reconciliation.claimDue(user.getId()):reconciliation.claim(user.getId());
+            return new Prepared(user.getId(),customerId,attempt);
+        });
+        if(prepared.attempt()==null) {
+            return new Reconciled(prepared.userId(),"BILLING_SYNC_PENDING");
+        }
+        try {
+            long fetchStarted=System.nanoTime();
+            RevenueCatCustomer customer=revenueCatClient.getCustomer(prepared.customerId());
+            // Fetch only bounded, due consumable state proofs, including purchases absent after transfer.
+            var targets=new java.util.LinkedHashMap<String,RevenueCatPurchase>();
+            for(var p:transaction(() -> reconciliation.purchases(prepared.customerId()))) targets.put(purchaseKey(p),p);
+            var needed=transaction(() -> reconciliation.requiredStates(customer.purchases()));
+            for(var p:customer.purchases()) if(!p.refundStateKnown() && needed.contains(purchaseKey(p)+":"+p.productId())) targets.putIfAbsent(purchaseKey(p),p);
+            var states=new java.util.HashMap<String,Boolean>();
+            int calls=0; boolean pending=false,proofFailed=false;
+            for(var p:targets.values()) {
+                if(customer.observedAt()==null) { pending=true;continue; }
+                if(System.nanoTime()-fetchStarted>java.time.Duration.ofSeconds(20).toNanos()) { pending=true;continue; }
+                if(calls++>=3) { pending=true; continue; }
+                try {
+                    var state=purchaseStates.currentState(p);
+                    if(state==null) throw new com.gorkem.vehicle_inspector.exception.BillingProviderException("Unverified purchase state",null);
+                    states.put(purchaseKey(p),state==com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient.State.REFUNDED);
+                }
+                catch(com.gorkem.vehicle_inspector.exception.BillingProviderException unavailable) { pending=true;proofFailed=true; }
+                transaction(() -> { reconciliation.attempted(p);return null; });
+            }
+            boolean partial=pending,providerFailure=proofFailed;
+            String result=transaction(() -> {
+                User user=userRepository.findByIdForUpdate(prepared.attempt().userId()).orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
+                if(!prepared.customerId().equals(user.getBillingCustomerId())) return null;
+                if(!reconciliation.accept(prepared.attempt(),customer.observedAt())) return null;
+                String status=persistCustomer(user,customer,prepared.attempt().startedAt(),states,targets,partial);
+                boolean onlySandbox=(!customer.subscriptions().isEmpty() || !customer.purchases().isEmpty())
+                        && customer.subscriptions().stream().allMatch(RevenueCatSubscription::sandbox)
+                        && customer.purchases().stream().allMatch(RevenueCatPurchase::sandbox);
+                if(onlySandbox) reconciliation.sandboxOnly(prepared.attempt());
+                reconciliation.success(prepared.attempt(),partial,providerFailure);
+                return status;
+            });
+            if(result==null) {
+                transaction(() -> { reconciliation.failed(prepared.attempt(),true); return null; });
+                return new Reconciled(prepared.attempt().userId(),"BILLING_SYNC_PENDING");
+            }
+            return new Reconciled(prepared.attempt().userId(),result);
+        } catch(RuntimeException failure) {
+            transaction(() -> { reconciliation.failed(prepared.attempt(),false); return null; });
+            throw failure;
+        }
     }
 
-    private String syncUser(User user,boolean verifyMissingRefundState) {
-        String billingCustomerId = user.ensureBillingCustomerId();
-        Instant syncStartedAt=billingJdbc==null?null:billingJdbc.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
-        RevenueCatCustomer customer = revenueCatClient.getCustomer(
-                billingCustomerId
-        );
+    private String persistCustomer(User user,RevenueCatCustomer customer,Instant syncStartedAt,
+            java.util.Map<String,Boolean> verifiedStates,java.util.Map<String,RevenueCatPurchase> targets,boolean reconciliationPending) {
+        String billingCustomerId=user.ensureBillingCustomerId();
         Instant now = clock.instant();
 
         boolean sandboxAllowed = businessBilling != null && businessBilling.allowsSandboxSubscription(user)
@@ -263,29 +367,6 @@ public class BillingService {
                 .findByUserId(user.getId())
                 .orElseGet(() -> new BillingSubscription(user));
 
-        // Additional v2 reads are limited to manual sync and precede its financial locks.
-        // Webhook/TRANSFER transactions retain the existing v1 read path.
-        Set<String> verifiedReversals=new java.util.HashSet<>();
-        boolean reconciliationPending=false;
-        if (creditWallets!=null && billingJdbc!=null) {
-            for(var purchase:customer.purchases()) {
-                if (purchase.refunded() || (purchase.sandbox() && !sandboxPolicy.allowsPurchase(user,purchase.productId()))) continue;
-                boolean localRefund=Boolean.TRUE.equals(billingJdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_purchases WHERE transaction_id=? AND product_id=? AND account_id IS NOT NULL AND refunded AND (environment=? OR (environment='LEGACY' AND NOT ?)))",
-                        Boolean.class,purchase.transactionId(),purchase.productId(),purchase.sandbox()?"SANDBOX":"PRODUCTION",purchase.sandbox()));
-                if (!localRefund) continue;
-                if (customer.observedAt()==null) { reconciliationPending=true; continue; }
-                if (!purchase.refundStateKnown() && !verifyMissingRefundState) { reconciliationPending=true; continue; }
-                try {
-                    if (purchase.refundStateKnown()
-                            || purchaseStates.currentState(purchase)==com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient.State.OWNED)
-                        verifiedReversals.add((purchase.sandbox()?"SANDBOX:":"PRODUCTION:")+purchase.transactionId());
-                } catch(com.gorkem.vehicle_inspector.exception.BillingProviderException unavailable) {
-                    // An unrelated old refund must not block a paid renewal or a new purchase.
-                    reconciliationPending=true;
-                }
-            }
-        }
-
         if (selected.isPresent()) {
             applyActiveSubscription(
                     user,
@@ -308,22 +389,32 @@ public class BillingService {
         if (creditWallets != null) {
             // Take all receipt transaction locks before touching any wallet/shared period.
             // A concurrent refund on an aliased customer's original wallet must not invert this order.
-            creditWallets.lockPurchases(customer.purchases().stream().map(RevenueCatPurchase::transactionId).toList());
+            var purchases=new java.util.LinkedHashMap<String,RevenueCatPurchase>();
+            for(var p:targets.values()) if(verifiedStates.containsKey(purchaseKey(p))) purchases.put(purchaseKey(p),p);
+            for(var p:customer.purchases()) purchases.put((p.sandbox()?"SANDBOX:":"PRODUCTION:")+p.transactionId(),p);
+            creditWallets.lockPurchases(purchases.values().stream().map(RevenueCatPurchase::transactionId).toList());
             if (selected.isPresent()) creditWallets.refreshSubscription(user);
-            for (RevenueCatPurchase purchase : customer.purchases()) {
+            for (RevenueCatPurchase purchase : purchases.values()) {
                 if (purchase.sandbox() && !purchase.refunded()
-                        && !sandboxPolicy.allowsPurchase(user, purchase.productId())) continue;
-                if (purchase.refunded() && purchase.refundedAt()!=null) {
+                        && !sandboxPolicy.allowsPurchase(user,purchase.productId())) continue;
+                boolean proven=verifiedStates.containsKey(purchaseKey(purchase));
+                if (proven) {
+                    // The v2 read follows v1 and can repair a historical refund still present there.
+                    creditWallets.reconcilePurchaseState(user,purchase.productId(),purchase.transactionId(),
+                            toLocalDateTime(purchase.purchasedAt()),purchase.sandbox(),customer.observedAt(),syncStartedAt,
+                            verifiedStates.get(purchaseKey(purchase)));
+                } else if (purchase.refunded() && purchase.refundedAt()!=null) {
                     creditWallets.purchaseEvent(user,purchase.productId(),purchase.transactionId(),
                             toLocalDateTime(purchase.purchasedAt()),"CANCELLATION",purchase.sandbox(),purchase.refundedAt());
-                } else if (!purchase.refunded() && customer.observedAt()!=null && syncStartedAt!=null
-                        && (purchase.refundStateKnown() || verifiedReversals.contains((purchase.sandbox()?"SANDBOX:":"PRODUCTION:")+purchase.transactionId()))) {
-                    creditWallets.reconcilePurchase(user,purchase.productId(),purchase.transactionId(),
-                            toLocalDateTime(purchase.purchasedAt()),purchase.sandbox(),customer.observedAt(),syncStartedAt);
+                } else if (purchase.refundStateKnown()) {
+                    creditWallets.reconcilePurchaseState(user,purchase.productId(),purchase.transactionId(),
+                            toLocalDateTime(purchase.purchasedAt()),purchase.sandbox(),customer.observedAt(),syncStartedAt,
+                            purchase.refunded());
                 } else {
                     creditWallets.purchase(user,purchase.productId(),purchase.transactionId(),
                             toLocalDateTime(purchase.purchasedAt()),purchase.refunded(),purchase.sandbox());
                 }
+                reconciliation.metadata(purchase,proven || purchase.refundStateKnown());
             }
         }
         boolean sandboxRejected = customer.subscriptions().stream()
