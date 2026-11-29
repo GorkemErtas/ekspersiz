@@ -10,6 +10,34 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class RevenueCatClientTest {
+    @Test void omittedConsumableRefundStateIsUnknownAndExplicitNullIsKnownUnrefunded() {
+        var http=mock(RestTemplate.class);
+        var body=new ObjectMapper().readTree("""
+            {"request_date":"2026-10-19T10:00:00Z","subscriber":{"non_subscriptions":{"eksper_analysis_5":[
+             {"store_transaction_id":"unknown","is_sandbox":false,"store":"app_store"},
+             {"store_transaction_id":"explicit","is_sandbox":false,"store":"app_store","refunded_at":null}]}}}
+            """);
+        when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("customer"))).thenReturn(ResponseEntity.ok(body));
+        var customer=new RevenueCatClient(http,"https://api.revenuecat.com/v1","test-key").getCustomer("customer");
+        assertFalse(customer.purchases().getFirst().refundStateKnown());
+        assertTrue(customer.purchases().get(1).refundStateKnown()); assertFalse(customer.purchases().get(1).refunded());
+        assertEquals(java.time.Instant.parse("2026-10-19T10:00:00Z"),customer.observedAt());
+    }
+    @Test void officialV1AppleNumericAndStringIdsAndGoogleRenewalIdsPreserveTheDatedSnapshot() {
+        for(String[] item:new String[][]{{"app_store","1000000652379790"},{"app_store","\"1000000652379790\""},{"play_store","\"GPA.6801-7988-0152-76034..5\""}}) {
+            var http=mock(RestTemplate.class);
+            var body=new ObjectMapper().readTree("""
+                {"request_date_ms":1792404020000,"subscriber":{"subscriptions":{"eksper_business_monthly:monthly":{
+                 "purchase_date":"2026-10-19T10:00:00Z","expires_date":"2026-11-19T10:00:00Z",
+                 "is_sandbox":false,"store":"%s","store_transaction_id":%s}}}}
+                """.formatted(item[0],item[1]));
+            when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("customer"))).thenReturn(ResponseEntity.ok(body));
+            var customer=new RevenueCatClient(http,"https://api.revenuecat.com/v1","test-key").getCustomer("customer");
+            assertEquals(item[1].replace("\"",""),customer.subscriptions().getFirst().storeTransactionId());
+            assertEquals(java.time.Instant.ofEpochMilli(1792404020000L),customer.observedAt());
+        }
+    }
+
     @Test void subscriptionPreservesEnvironmentCanonicalIdentityBasePlanAndGracePeriod() {
         var http=mock(RestTemplate.class);
         var body=new ObjectMapper().readTree("""

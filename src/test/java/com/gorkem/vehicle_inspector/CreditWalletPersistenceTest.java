@@ -37,7 +37,7 @@ class CreditWalletPersistenceTest {
     <T> T inTx(Supplier<T> action) {return tx.execute(status -> action.get());}
     void run(Runnable action) {tx.executeWithoutResult(status -> action.run());}
     LocalDateTime now(){return LocalDateTime.now(clock);}
-    @BeforeAll void schema() throws Exception { schema(19); }
+    @BeforeAll void schema() throws Exception { schema(20); }
     void schema(int lastVersion) throws Exception {
         String url=System.getProperty("credit.test.jdbc-url");
         var ds=new DriverManagerDataSource(url,System.getProperty("credit.test.username","credit_test"),"");
@@ -90,7 +90,7 @@ class CreditWalletPersistenceTest {
         service=new CreditWalletService(jdbc,clock);
     }
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE credit_accounts,users,business_accounts,credit_subscription_periods CASCADE");
+        jdbc.execute("TRUNCATE credit_accounts,users,business_accounts,credit_subscription_periods,credit_subscription_cutover_rights,credit_subscription_legacy_allocations,credit_subscription_receipts,credit_subscription_period_identity CASCADE");
         clock.instant=Instant.parse("2026-10-19T10:00:00Z");
         // Fixtures below model purchases after the new writer was installed.
         jdbc.update("UPDATE credit_subscription_cutover SET installed_at=?",java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(31))));

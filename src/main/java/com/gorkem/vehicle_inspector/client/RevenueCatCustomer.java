@@ -6,8 +6,12 @@ public record RevenueCatCustomer(
         List<RevenueCatSubscription> subscriptions,
         List<RevenueCatPurchase> purchases,
         String managementUrl,
-        String originalAppUserId
+        String originalAppUserId,
+        java.time.Instant observedAt
 ) {
+    public RevenueCatCustomer(List<RevenueCatSubscription> subscriptions, List<RevenueCatPurchase> purchases, String managementUrl, String originalAppUserId) {
+        this(subscriptions,purchases,managementUrl,originalAppUserId,null);
+    }
     public RevenueCatCustomer(List<RevenueCatSubscription> subscriptions, List<RevenueCatPurchase> purchases, String managementUrl) {
         this(subscriptions, purchases, managementUrl, null);
     }

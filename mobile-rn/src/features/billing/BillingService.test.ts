@@ -286,6 +286,24 @@ test('an already active store subscription suppresses a duplicate payment', asyn
   expect(x.order.filter((path) => path === '/billing/sync')).toHaveLength(1);
 });
 
+test('an old refund reconciliation warning never requests another payment for a verified active plan', async () => {
+  const x = await setup();
+  x.request.mockResolvedValue({
+    ...overview,
+    status: {
+      ...overview.status,
+      currentPlan: 'BUSINESS',
+      verificationStatus: 'PURCHASE_RECONCILIATION_PENDING',
+    },
+  });
+  const result = await x.service.purchasePlan(overview.plans[0]!);
+  expect(result.status.currentPlan).toBe('BUSINESS');
+  expect(result.status.verificationStatus).toBe(
+    'PURCHASE_RECONCILIATION_PENDING',
+  );
+  expect(x.gateway.purchase).not.toHaveBeenCalled();
+});
+
 test('an unknown subscription payment survives a service restart and cannot open another sheet', async () => {
   const x = await setup();
   (x.gateway.packages as jest.Mock).mockResolvedValue([

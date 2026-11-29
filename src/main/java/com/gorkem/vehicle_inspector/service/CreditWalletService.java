@@ -354,6 +354,30 @@ public class CreditWalletService {
         applyPurchase(user,productId,transactionId,purchasedAt,eventType,sandbox,eventAt);
     }
 
+    /** A dated current API snapshot may repair a missed reversal, but never a state recorded during its fetch. */
+    @Transactional
+    public void reconcilePurchase(User user,String productId,String transactionId,LocalDateTime purchasedAt,
+            boolean sandbox,java.time.Instant observedAt,java.time.Instant syncStartedAt) {
+        if (productId==null || (CreditCatalog.find(productId)==null
+                && !Set.of("analysis_1","analysis_3","analysis_10").contains(productId))) return;
+        if (sandbox && !sandboxPolicy.allowsPurchase(user,productId)) return;
+        applyPurchase(user,productId,transactionId,purchasedAt,"NON_RENEWING_PURCHASE",sandbox,null);
+        if (observedAt==null || syncStartedAt==null) return;
+        var rows=jdbc.queryForList("SELECT * FROM credit_purchases WHERE transaction_id=? AND environment IN (?, 'LEGACY') ORDER BY environment='LEGACY' DESC",
+                transactionId,sandbox?"SANDBOX":"PRODUCTION");
+        if (rows.isEmpty()) return;
+        var old=rows.getFirst();
+        if (!Objects.equals(productId,old.get("product_id"))) return;
+        if (sandbox && "LEGACY".equals(old.get("environment"))) return;
+        var last=(Timestamp)old.get("state_event_at");
+        var snapshot=(Timestamp)old.get("state_snapshot_at");
+        if (old.get("account_id")!=null && Boolean.TRUE.equals(old.get("refunded"))
+                && !((Timestamp)old.get("state_recorded_at")).toInstant().isAfter(syncStartedAt)
+                && (snapshot==null || observedAt.isAfter(snapshot.toInstant()))
+                && (last==null || observedAt.isAfter(last.toInstant())))
+            applyPurchaseState(old,"API_RECONCILED",observedAt);
+    }
+
     private void applyPurchase(User user, String productId, String transactionId, LocalDateTime purchasedAt,
             String eventType, boolean sandbox, java.time.Instant eventAt) {
         boolean purchase="NON_RENEWING_PURCHASE".equals(eventType);
@@ -428,11 +452,12 @@ public class CreditWalletService {
 
     private void applyPurchaseState(Map<String,Object> old,String eventType,java.time.Instant eventAt) {
         boolean refund="CANCELLATION".equals(eventType);
+        boolean snapshot="API_RECONCILED".equals(eventType);
         var last=(Timestamp)old.get("state_event_at");
         if (last!=null) {
             // An unversioned manual snapshot cannot overwrite an explicitly ordered webhook.
             if (eventAt==null || eventAt.isBefore(last.toInstant())) return;
-            if (eventAt.equals(last.toInstant()) && "REFUND_REVERSED".equals(old.get("state_event_type")) && refund) return;
+            if (eventAt.equals(last.toInstant()) && Set.of("REFUND_REVERSED","API_RECONCILED").contains(String.valueOf(old.get("state_event_type"))) && refund) return;
         }
         String transaction=(String)old.get("transaction_id"),environment=(String)old.get("environment");
         long revision=number(old,"state_revision");
@@ -452,8 +477,11 @@ public class CreditWalletService {
             }
             revision++;
         }
-        jdbc.update("UPDATE credit_purchases SET refunded=?,state_event_at=?,state_event_type=?,state_revision=? WHERE transaction_id=? AND environment=?",
-                refund,eventAt==null?null:Timestamp.from(eventAt),eventType,revision,transaction,environment);
+        // API observation time is not a provider lifecycle event. A delayed real webhook must
+        // still advance provider event order even when its timestamp precedes that observation.
+        jdbc.update("UPDATE credit_purchases SET refunded=?,state_event_at=?,state_event_type=?,state_revision=?,state_snapshot_at=?,state_recorded_at=clock_timestamp() WHERE transaction_id=? AND environment=?",
+                refund,snapshot?old.get("state_event_at"):eventAt==null?null:Timestamp.from(eventAt),eventType,revision,
+                snapshot?Timestamp.from(eventAt):old.get("state_snapshot_at"),transaction,environment);
     }
 
     private void event(String key,String account,String resource,long amount,String reason) {

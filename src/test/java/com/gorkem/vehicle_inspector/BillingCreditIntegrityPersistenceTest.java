@@ -43,6 +43,7 @@ class BillingCreditIntegrityPersistenceTest {
     private CreditWalletService wallets;
     private BillingService billing;
     private RevenueCatClient provider;
+    private RevenueCatPurchaseStateClient purchaseStates;
 
     @BeforeAll void schema() throws Exception {
         fixture.schema();
@@ -52,10 +53,11 @@ class BillingCreditIntegrityPersistenceTest {
         app.register(Config.class); app.refresh();
         jdbc=app.getBean(JdbcTemplate.class); wallets=app.getBean(CreditWalletService.class);
         billing=app.getBean(BillingService.class); provider=app.getBean(RevenueCatClient.class);
+        purchaseStates=app.getBean(RevenueCatPurchaseStateClient.class);
     }
     @AfterAll void close() { if(app!=null)app.close(); fixture.cleanup(); }
     @BeforeEach void seed() {
-        RequestContextHolder.resetRequestAttributes(); fixture.setup(); reset(provider);
+        RequestContextHolder.resetRequestAttributes(); fixture.setup(); reset(provider,purchaseStates);
         jdbc.update("DELETE FROM billing_webhook_events");
         ReflectionTestUtils.setField(fixture.user,"billingCustomerId",FIRST);
         ReflectionTestUtils.setField(fixture.other,"billingCustomerId",SECOND);
@@ -195,14 +197,154 @@ class BillingCreditIntegrityPersistenceTest {
     private RevenueCatCustomer receipt(String transaction,Instant start,Instant end,boolean sandbox) {
         return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly:monthly",start,end,null,true,false,false,sandbox,"play_store",transaction,"subscription-root")),List.of(),null,FIRST);
     }
+    private RevenueCatCustomer appleReceipt(String transaction,Instant start) {
+        return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly",start,start.plus(Duration.ofDays(30)),null,true,false,false,false,"app_store",transaction,null)),List.of(),null,FIRST);
+    }
+    private void subscriptionEvent(String id,String transaction,String original,User actor,Instant start) {
+        billing.processRevenueCatWebhook("integrity-test-secret",null,"""
+            {"event":{"id":"%s","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s",
+             "product_id":"eksper_business_monthly","store":"APP_STORE","transaction_id":"%s",
+             "original_transaction_id":"%s","purchased_at_ms":%d}}
+            """.formatted(id,actor.getBillingCustomerId(),transaction,original,start.toEpochMilli()));
+    }
+    @Test void verifiedAppleLineageKeepsOnePaidBudgetAcrossChangedRestoreIdsAndAllocatesANewRenewal() {
+        company(user(),77); company(other(),78); var start=fixture.clock.instant;
+        when(provider.getCustomer(FIRST)).thenReturn(appleReceipt("apple-paid",start));
+        subscriptionEvent("apple-first","apple-paid","apple-root",user(),start);
+        for(int i=0;i<3;i++) { var r=wallets.reserve(user(),true,"ANALYSIS","apple:"+i,"hash"); wallets.complete(user(),r.token()); }
+        when(provider.getCustomer(SECOND)).thenReturn(appleReceipt("apple-restored",start));
+        subscriptionEvent("apple-restore","apple-restored","apple-root",other(),start);
+        assertEquals(97,available(user(),true)); assertEquals(97,available(other(),true));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods",Integer.class));
+        fixture.clock.instant=start.plus(Duration.ofDays(30));
+        when(provider.getCustomer(SECOND)).thenReturn(appleReceipt("apple-renewed",fixture.clock.instant));
+        subscriptionEvent("apple-renewal","apple-renewed","apple-root",other(),fixture.clock.instant);
+        assertEquals(100,available(other(),true));
+        sync(user(),appleReceipt("apple-renewed",fixture.clock.instant)); assertEquals(100,available(user(),true));
+        assertEquals(200,jdbc.queryForObject("SELECT sum(allocated) FROM credit_subscription_periods WHERE resource='ANALYSIS'",Long.class));
+    }
+    @Test void unprovenAppleRestoreIdChangeCannotCreateAnotherBudget() {
+        company(user(),77); company(other(),78); var start=fixture.clock.instant;
+        sync(user(),appleReceipt("raw-apple-first",start));
+        var held=wallets.reserve(user(),true,"ANALYSIS","apple-use","hash"); wallets.complete(user(),held.token());
+        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,() -> sync(other(),appleReceipt("raw-apple-restored",start)));
+        assertEquals(99,available(user(),true));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods",Integer.class));
+        assertEquals("FREE",jdbc.queryForObject("SELECT subscription_plan FROM users WHERE id=?",String.class,other().getId()));
+    }
+    @Test void distinctVerifiedAppleSubscriptionsAtTheSameInstantKeepIndependentBudgets() {
+        company(user(),77); company(other(),78); var start=fixture.clock.instant;
+        when(provider.getCustomer(FIRST)).thenReturn(appleReceipt("apple-one",start));
+        when(provider.getCustomer(SECOND)).thenReturn(appleReceipt("apple-two",start));
+        subscriptionEvent("one","apple-one","original-one",user(),start);
+        subscriptionEvent("two","apple-two","original-two",other(),start);
+        assertEquals(100,available(user(),true)); assertEquals(100,available(other(),true));
+        assertEquals(4,jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods",Integer.class));
+    }
+    private RevenueCatCustomer unrefundedSnapshot(String transaction,long seconds) {
+        return new RevenueCatCustomer(List.of(),List.of(new RevenueCatPurchase("eksper_analysis_5",transaction,fixture.clock.instant,false,"app_store")),
+                null,SECOND,fixture.clock.instant.plusSeconds(seconds));
+    }
+    @Test void manualSyncRepairsAMissedReversalOnceOnTheFirstOwnerAndRejectsAnOlderSnapshot() {
+        when(purchaseStates.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
+        buy("missed");
+        for(int i=0;i<3;i++) { var held=wallets.reserve(user(),false,"ANALYSIS","used:"+i,"hash"); wallets.complete(user(),held.token()); }
+        event("refund","CANCELLATION","missed",user(),10,false);
+        sync(other(),unrefundedSnapshot("missed",5)); assertEquals(0,available(user(),false));
+        sync(other(),unrefundedSnapshot("missed",20)); assertEquals(2,available(user(),false));
+        sync(other(),unrefundedSnapshot("missed",20)); assertEquals(2,available(user(),false));
+        assertEquals(0,available(other(),false));
+        assertEquals(0,wallets.account(user(),false).balances().get("ANALYSIS").debt());
+        assertEquals(FIRST,jdbc.queryForObject("SELECT customer_id FROM credit_purchases WHERE transaction_id='missed'",String.class));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE reason='REFUND_REVERSED'",Integer.class));
+        event("new-refund","CANCELLATION","missed",user(),30,false);
+        sync(other(),unrefundedSnapshot("missed",20)); assertEquals(0,available(user(),false));
+    }
+    @Test void manualSnapshotCannotUndoARefundRecordedWhileTheProviderRequestWasInFlight() throws Exception {
+        when(purchaseStates.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
+        buy("race"); event("refund","CANCELLATION","race",user(),10,false);
+        var entered=new CountDownLatch(1); var resume=new CountDownLatch(1);
+        when(provider.getCustomer(SECOND)).thenAnswer(call -> {
+            entered.countDown(); assertTrue(resume.await(10,TimeUnit.SECONDS)); return unrefundedSnapshot("race",40);
+        });
+        var pool=Executors.newSingleThreadExecutor();
+        try {
+            var pending=pool.submit(() -> billing.sync(other().getEmail()));
+            assertTrue(entered.await(10,TimeUnit.SECONDS));
+            event("new-refund","CANCELLATION","race",user(),30,false);
+            resume.countDown(); pending.get(15,TimeUnit.SECONDS);
+        } finally { resume.countDown(); pool.shutdownNow(); assertTrue(pool.awaitTermination(10,TimeUnit.SECONDS)); }
+        assertEquals(0,available(user(),false));
+        assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='race'",Boolean.class));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE reason='REFUND_REVERSED'",Integer.class));
+    }
+    @Test void missingV1RefundStateRequiresV2ProofAndAFailedVerificationPreservesTheRefundAndDebt() {
+        buy("unknown-state"); event("refund","CANCELLATION","unknown-state",user(),10,false);
+        when(purchaseStates.currentState(any())).thenThrow(new com.gorkem.vehicle_inspector.exception.BillingProviderException("unverified",null));
+        assertEquals("PURCHASE_RECONCILIATION_PENDING",sync(other(),unrefundedSnapshot("unknown-state",20)).status().verificationStatus());
+        assertEquals(0,available(user(),false));
+        assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='unknown-state'",Boolean.class));
+        doReturn(RevenueCatPurchaseStateClient.State.REFUNDED).when(purchaseStates).currentState(any());
+        sync(other(),unrefundedSnapshot("unknown-state",20)); assertEquals(0,available(user(),false));
+        doReturn(RevenueCatPurchaseStateClient.State.OWNED).when(purchaseStates).currentState(any());
+        sync(other(),unrefundedSnapshot("unknown-state",30)); assertEquals(5,available(user(),false));
+    }
+    @Test void undatedCurrentApiSnapshotCannotClearARefund() {
+        buy("undated"); event("refund","CANCELLATION","undated",user(),10,false);
+        var dated=unrefundedSnapshot("undated",20);
+        assertEquals("PURCHASE_RECONCILIATION_PENDING",sync(other(),new RevenueCatCustomer(dated.subscriptions(),dated.purchases(),null,SECOND)).status().verificationStatus());
+        assertEquals(0,available(user(),false)); verifyNoInteractions(purchaseStates);
+    }
+    @Test void apiObservationTimeDoesNotSuppressADelayedRealRefundAndAnOldSnapshotCannotUndoIt() {
+        when(purchaseStates.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
+        buy("provider-order"); event("refund","CANCELLATION","provider-order",user(),10,false);
+        sync(other(),unrefundedSnapshot("provider-order",40)); assertEquals(5,available(user(),false));
+        event("delayed-refund","CANCELLATION","provider-order",user(),30,false);
+        assertEquals(0,available(user(),false));
+        sync(other(),unrefundedSnapshot("provider-order",40)); assertEquals(0,available(user(),false));
+        sync(other(),unrefundedSnapshot("provider-order",50)); assertEquals(5,available(user(),false));
+        event("duplicate-refund","CANCELLATION","provider-order",user(),30,false);
+        assertEquals(5,available(user(),false));
+    }
+    @Test void anUnverifiableOldRefundDoesNotBlockAVerifiedSubscriptionOrANewPaidCreditPurchase() {
+        company(user(),77); buy("old-refund"); event("refund","CANCELLATION","old-refund",user(),10,false);
+        wallets.preparePurchase(user(),"eksper_analysis_5");
+        when(purchaseStates.currentState(any())).thenThrow(new com.gorkem.vehicle_inspector.exception.BillingProviderException("unavailable",null));
+        var subscription=receipt("new-paid",fixture.clock.instant,fixture.clock.instant.plus(Duration.ofDays(30)),false);
+        var purchases=List.of(new RevenueCatPurchase("eksper_analysis_5","old-refund",fixture.clock.instant,false,"app_store"),
+                new RevenueCatPurchase("eksper_analysis_5","new-paid-credits",fixture.clock.instant,false,"app_store"));
+        var result=sync(user(),new RevenueCatCustomer(subscription.subscriptions(),purchases,null,FIRST,fixture.clock.instant.plusSeconds(20)));
+        assertEquals("PURCHASE_RECONCILIATION_PENDING",result.status().verificationStatus());
+        assertEquals(100,available(user(),true)); assertEquals(5,available(user(),false));
+        assertTrue(wallets.purchaseConfirmed(user(),"new-paid-credits"));
+        assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='old-refund'",Boolean.class));
+    }
+    @Test void anUnsupportedHistoricalProductCannotBypassPurchaseValidationDuringReconciliation() {
+        buy("unsupported"); event("refund","CANCELLATION","unsupported",user(),10,false);
+        jdbc.update("UPDATE credit_purchases SET product_id='unmapped-product' WHERE transaction_id='unsupported'");
+        wallets.reconcilePurchase(user(),"unmapped-product","unsupported",now(),false,fixture.clock.instant.plusSeconds(20),Instant.now().plusSeconds(1));
+        assertEquals(0,available(user(),false));
+        assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='unsupported'",Boolean.class));
+    }
+    @Test void aWebhookSyncDoesNotAddV2NetworkReadsButManualSyncCanRepairTheMissedReversal() {
+        buy("manual-only"); event("refund","CANCELLATION","manual-only",user(),10,false);
+        var snapshot=unrefundedSnapshot("manual-only",40);
+        when(provider.getCustomer(FIRST)).thenReturn(new RevenueCatCustomer(List.of(),snapshot.purchases(),null,FIRST,snapshot.observedAt()));
+        billing.processRevenueCatWebhook("integrity-test-secret",null,"""
+            {"event":{"id":"sync-signal","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s"}}
+            """.formatted(FIRST));
+        assertEquals(0,available(user(),false)); verifyNoInteractions(purchaseStates);
+        when(purchaseStates.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
+        billing.sync(user().getEmail()); assertEquals(5,available(user(),false));
+    }
     private void company(User owner,long id) {
         jdbc.update("DELETE FROM business_members WHERE user_id=?",owner.getId());
         jdbc.update("INSERT INTO business_accounts(id,company_name,created_at) VALUES (?,?,?)",id,"Company "+id,now());
         jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (?,?,'OWNER',?)",id,owner.getId(),now());
     }
-    private void sync(User actor,RevenueCatCustomer receipt) {
+    private com.gorkem.vehicle_inspector.dto.response.BillingOverviewResponse sync(User actor,RevenueCatCustomer receipt) {
         when(provider.getCustomer(actor.getBillingCustomerId())).thenReturn(receipt);
-        billing.sync(actor.getEmail());
+        return billing.sync(actor.getEmail());
     }
     @Test void providerAcceptingAnySandboxCustomerCannotBypassBackendAllowlistOrChangeProductionBudget() {
         company(user(),77);
@@ -364,9 +506,14 @@ class BillingCreditIntegrityPersistenceTest {
     }
     @Test void missingReceiptIdentityDoesNotGrantButLegacyGraceRightsRemain() {
         company(user(),77);
-        sync(user(),new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly:monthly",fixture.clock.instant,fixture.clock.instant.plusSeconds(3600),null,true,false,false,false,"play_store")),List.of(),null,FIRST));
-        assertEquals(0,available(user(),true));
-        jdbc.update("UPDATE credit_wallets SET periodic=7,period_start=?,legacy_period_start=?,period_end=? WHERE account_id='business:77' AND resource='ANALYSIS'",now(),now(),now().plusSeconds(3600));
+        var incomplete=new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly:monthly",fixture.clock.instant,fixture.clock.instant.plusSeconds(3600),null,true,false,false,false,"play_store")),List.of(),null,FIRST);
+        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,() -> sync(user(),incomplete));
+        assertEquals("FREE",jdbc.queryForObject("SELECT subscription_plan FROM users WHERE id=?",String.class,user().getId()));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods",Integer.class));
+        jdbc.update("UPDATE users SET subscription_plan='BUSINESS',subscription_started_at=?,subscription_expires_at=? WHERE id=?",now(),now().plusSeconds(3600),user().getId());
+        jdbc.update("INSERT INTO credit_accounts(id,business_id) VALUES ('business:77',77)");
+        jdbc.update("INSERT INTO credit_wallets(account_id,resource,periodic,period_start,legacy_period_start,period_end) VALUES ('business:77','ANALYSIS',7,?,?,?)",now(),now(),now().plusSeconds(3600));
+        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,() -> sync(user(),incomplete));
         assertEquals(7,available(user(),true));
         fixture.clock.instant=fixture.clock.instant.plusSeconds(3601);
         jdbc.update("UPDATE users SET subscription_expires_at=? WHERE id=?",now().plusDays(1),user().getId());
@@ -395,6 +542,7 @@ class BillingCreditIntegrityPersistenceTest {
         @Bean JdbcTemplate jdbcTemplate(DataSource source) { return new JdbcTemplate(source); }
         @Bean BillingSandboxPolicy sandboxPolicy() { return new BillingSandboxPolicy(FIRST+","+SECOND); }
         @Bean RevenueCatClient provider() { return mock(RevenueCatClient.class); }
+        @Bean RevenueCatPurchaseStateClient purchaseStates() { return mock(RevenueCatPurchaseStateClient.class); }
         @Bean RevenueCatWebhookVerifier webhookVerifier(Clock clock) { return new RevenueCatWebhookVerifier("integrity-test-secret","",clock); }
         @Bean AnalysisCreditService legacyCredits() { return mock(AnalysisCreditService.class); }
         @Bean com.fasterxml.jackson.databind.ObjectMapper json() { return new com.fasterxml.jackson.databind.ObjectMapper(); }
