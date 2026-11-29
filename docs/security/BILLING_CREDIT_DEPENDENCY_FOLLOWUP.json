@@ -1,0 +1,225 @@
+{
+  "scope": "Dependency follow-up for a separate PR; no dependency or security-gate changes in this billing fix.",
+  "base_commit": "0afd6e981d7b807c6129bc557748cc39f059ef76",
+  "queried_at": "2026-11-29T12:49:10.052074+00:00",
+  "shared_data": "Package names and versions only; explicitly authorized by user.",
+  "osv": {
+    "packages_queried": 222,
+    "query_errors": 0,
+    "affected_packages": [
+      {
+        "ecosystem": "Maven",
+        "package": "com.google.guava:guava",
+        "version": "33.1.0-jre",
+        "advisories": [
+          {
+            "id": "GHSA-xxph-c9ww-hj94",
+            "summary": "Google Guava: CompactHashMap/CompactHashSet/MapMakerInternalMap deserialization triggers uncontrolled memory allocation",
+            "reported_fixed_versions": [
+              "33.7.2"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-xxph-c9ww-hj94"
+          }
+        ]
+      },
+      {
+        "ecosystem": "Maven",
+        "package": "io.opentelemetry:opentelemetry-api",
+        "version": "1.62.0",
+        "advisories": [
+          {
+            "id": "GHSA-ccrj-gw8r-854m",
+            "summary": "opentelemetry-java: Quadratic CPU consumption in W3C tracestate parsing",
+            "reported_fixed_versions": [
+              "1.67.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-ccrj-gw8r-854m"
+          }
+        ]
+      },
+      {
+        "ecosystem": "PyPI",
+        "package": "pypdf",
+        "version": "6.19.0",
+        "advisories": [
+          {
+            "id": "GHSA-39mj-jf6j-2qj3",
+            "summary": "pypdf: Possible infinite loop when hitting EOF in standard xref table",
+            "reported_fixed_versions": [
+              "6.20.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-39mj-jf6j-2qj3"
+          },
+          {
+            "id": "GHSA-42gh-23hr-vphw",
+            "summary": "pypdf has possible long runtimes when retrieving page labels",
+            "reported_fixed_versions": [
+              "6.21.3"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-42gh-23hr-vphw"
+          },
+          {
+            "id": "GHSA-4vqv-7265-gm2w",
+            "summary": "pypdf has possible large memory usage for exceptions in strict mode",
+            "reported_fixed_versions": [
+              "6.21.3"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-4vqv-7265-gm2w"
+          },
+          {
+            "id": "GHSA-5849-834g-hvw5",
+            "summary": "pypdf has possible infinite loop when hitting EOF in standard xref table during trailer search",
+            "reported_fixed_versions": [
+              "6.21.4"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-5849-834g-hvw5"
+          },
+          {
+            "id": "GHSA-5hx5-vpf9-5wcv",
+            "summary": "pypdf: Unvalidated JPEG image data loading",
+            "reported_fixed_versions": [
+              "6.21.1"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-5hx5-vpf9-5wcv"
+          },
+          {
+            "id": "GHSA-62m5-6wh8-28x7",
+            "summary": "pypdf has possible long runtimes/large memory usage for encrypted PDF files",
+            "reported_fixed_versions": [
+              "6.21.3"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-62m5-6wh8-28x7"
+          },
+          {
+            "id": "GHSA-6c7f-9265-g8fw",
+            "summary": "pypdf: Possible long runtimes for repeated references to the same missing object",
+            "reported_fixed_versions": [
+              "6.21.2"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-6c7f-9265-g8fw"
+          },
+          {
+            "id": "GHSA-6vvc-x485-93v7",
+            "summary": "pypdf: Possible long runtimes/large memory usage when retrieving form fields",
+            "reported_fixed_versions": [
+              "6.21.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-6vvc-x485-93v7"
+          },
+          {
+            "id": "GHSA-7mh2-4gg2-979f",
+            "summary": "pypdf: Possible large memory usage for streams with multiple filters",
+            "reported_fixed_versions": [
+              "6.20.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-7mh2-4gg2-979f"
+          },
+          {
+            "id": "GHSA-9mx8-4j7g-633p",
+            "summary": "pypdf: Possible infinite loop when removing tree items",
+            "reported_fixed_versions": [
+              "6.20.1"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-9mx8-4j7g-633p"
+          },
+          {
+            "id": "GHSA-cgf9-327m-v77c",
+            "summary": "pypdf: Possible large memory usage when parsing content streams",
+            "reported_fixed_versions": [
+              "6.21.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-cgf9-327m-v77c"
+          },
+          {
+            "id": "GHSA-cggf-277g-3q54",
+            "summary": "pypdf has possible large memory usage when parsing page tree",
+            "reported_fixed_versions": [
+              "6.21.4"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-cggf-277g-3q54"
+          },
+          {
+            "id": "GHSA-f54x-cmq8-qg57",
+            "summary": "pypdf: Possible large memory usage when parsing arrays and dictionaries",
+            "reported_fixed_versions": [
+              "6.21.0"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-f54x-cmq8-qg57"
+          },
+          {
+            "id": "GHSA-gmh7-3g9r-mjh5",
+            "summary": "pypdf: Possible long runtimes for large xref table header limits",
+            "reported_fixed_versions": [
+              "6.21.2"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-gmh7-3g9r-mjh5"
+          },
+          {
+            "id": "GHSA-jr96-gvgh-j3r4",
+            "summary": "pypdf: Possible long runtimes for repeated malformed cross-reference entries (Follow-up)",
+            "reported_fixed_versions": [
+              "6.21.2"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-jr96-gvgh-j3r4"
+          },
+          {
+            "id": "GHSA-mfr5-77xh-9j7h",
+            "summary": "pypdf has possible infinite loop when cloning dictionaries",
+            "reported_fixed_versions": [
+              "6.21.4"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-mfr5-77xh-9j7h"
+          },
+          {
+            "id": "GHSA-qfv9-64jg-mh7p",
+            "summary": "pypdf: Possible infinite loop in PdfWriter.find_outline_item",
+            "reported_fixed_versions": [
+              "6.20.1"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-qfv9-64jg-mh7p"
+          },
+          {
+            "id": "GHSA-x3rh-gjgm-fmqc",
+            "summary": "pypdf has possible large memory usage when parsing cross-reference streams",
+            "reported_fixed_versions": [
+              "6.21.3"
+            ],
+            "url": "https://osv.dev/vulnerability/GHSA-x3rh-gjgm-fmqc"
+          }
+        ]
+      }
+    ]
+  },
+  "npm": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 32,
+      "high": 2,
+      "critical": 0,
+      "total": 34
+    },
+    "accepted_current": [
+      "@expo/cli",
+      "zod"
+    ],
+    "blocked_current": [],
+    "exception_expires_at": "2026-11-30T00:00:00Z",
+    "after_expiry_blocks": [
+      "@expo/cli",
+      "zod"
+    ],
+    "exception_extended": false,
+    "security_gate_disabled": false,
+    "high_advisory": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+  },
+  "next_pr": {
+    "requirements": [
+      "Re-resolve dependency origins and compatible fixed versions from current vendor advisories.",
+      "Patch Guava/OpenTelemetry transitives and pypdf in a separate reviewed PR with regression tests.",
+      "Resolve Expo CLI/Zod compatibility before the exception deadline; do not extend the exception without a fresh review.",
+      "Rerun npm and OSV gates without suppressing findings."
+    ],
+    "live_exploitability_verified": false
+  }
+}

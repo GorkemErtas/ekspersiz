@@ -32,6 +32,15 @@ public class BillingSubscription {
     @Column(length = 30)
     private String store;
 
+    @Column(name = "store_transaction_id", length = 200)
+    private String storeTransactionId;
+
+    @Column(name = "original_transaction_id", length = 200)
+    private String originalTransactionId;
+
+    @Column(name = "period_purchased_at")
+    private java.time.Instant periodPurchasedAt;
+
     @Column(name = "auto_renewing", nullable = false)
     private boolean autoRenewing;
 
@@ -92,6 +101,17 @@ public class BillingSubscription {
     public String getStore() {
         return store;
     }
+
+    public void updateTransactionIdentity(String storeTransactionId, String originalTransactionId,
+            java.time.Instant periodPurchasedAt) {
+        this.storeTransactionId = storeTransactionId;
+        this.originalTransactionId = originalTransactionId;
+        this.periodPurchasedAt = periodPurchasedAt;
+    }
+
+    public String getStoreTransactionId() { return storeTransactionId; }
+    public String getOriginalTransactionId() { return originalTransactionId; }
+    public java.time.Instant getPeriodPurchasedAt() { return periodPurchasedAt; }
 
     public boolean isAutoRenewing() {
         return autoRenewing;

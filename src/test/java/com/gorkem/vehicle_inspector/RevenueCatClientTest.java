@@ -16,7 +16,8 @@ class RevenueCatClientTest {
             {"subscriber":{"original_app_user_id":"canonical-customer","subscriptions":{"eksper_business_monthly:monthly":{
             "purchase_date":"2026-10-27T09:00:00Z","expires_date":"2026-10-27T09:05:00Z",
             "grace_period_expires_date":"2026-10-27T09:07:00Z","is_sandbox":true,"store":"play_store",
-            "unsubscribe_detected_at":"2026-10-27T09:01:00Z"}}}}
+            "unsubscribe_detected_at":"2026-10-27T09:01:00Z","store_transaction_id":"GPA.verified..3",
+            "original_transaction_id":"GPA.verified"}}}}
             """);
         when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("canonical-customer")))
                 .thenReturn(ResponseEntity.ok(body));
@@ -27,6 +28,8 @@ class RevenueCatClientTest {
         assertTrue(receipt.sandbox());
         assertFalse(receipt.autoRenewing());
         assertEquals(java.time.Instant.parse("2026-10-27T09:07:00Z"),receipt.accessEndsAt());
+        assertEquals("GPA.verified..3",receipt.storeTransactionId());
+        assertEquals("GPA.verified",receipt.originalTransactionId());
     }
 
     @Test void subscriptionWithUnknownEnvironmentIsRejected() {
@@ -66,6 +69,7 @@ class RevenueCatClientTest {
         assertEquals(1,result.purchases().size());
         assertEquals("GPA.store-order",result.purchases().getFirst().transactionId());
         assertTrue(result.purchases().getFirst().refunded());
+        assertEquals(java.time.Instant.parse("2026-10-19T10:00:00Z"),result.purchases().getFirst().refundedAt());
         assertTrue(result.purchases().getFirst().sandbox());
     }
 }

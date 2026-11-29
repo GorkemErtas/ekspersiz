@@ -94,7 +94,9 @@ public class RevenueCatClient {
                         value.hasNonNull("billing_issues_detected_at"),
                         value.hasNonNull("refunded_at"),
                         sandbox(value),
-                        textOrNull(value.path("store"))
+                        textOrNull(value.path("store")),
+                        textOrNull(value.path("store_transaction_id")),
+                        textOrNull(value.path("original_transaction_id"))
                 ));
             }
         }
@@ -119,7 +121,8 @@ public class RevenueCatClient {
                             parseInstant(value.path("purchase_date")),
                             sandbox(value),
                             textOrNull(value.path("store")),
-                            value.hasNonNull("refunded_at")
+                            value.hasNonNull("refunded_at"),
+                            parseInstant(value.path("refunded_at"))
                     ));
                 }
             }
