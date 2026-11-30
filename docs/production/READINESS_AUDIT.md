@@ -206,3 +206,60 @@ Yerel doğrulama (düzeltilmiş bağımlılıklarla):
   olarak sunulmadı. Ayrıntılı GitHub sonuçları PR açıklamasında tutulur.
 - Yayın yapmayan gerçek EAS CLI fixture'ları **10/10** geçti; upload, staging
   veya production publish komutu çalıştırılmadı.
+
+### PR #58 — Android CI bellek düzeltmesi
+
+Karşılaştırma: [31 Ekim başarılı koşu](https://github.com/GorkemErtas/ekspersiz/actions/runs/41213028502)
+ve [43ae253 başarısız koşu](https://github.com/GorkemErtas/ekspersiz/actions/runs/46377449008).
+Önceki başarılı debug/release logları Gradle 9.4.1, **2 GiB heap / 512 MiB
+metaspace**, CLI `--max-workers=2 --no-daemon` gösterir. İki build de metaspace
+baskısı uyarısı vermiştir. Bu koşulda henüz özel CI heap override adımı yoktu.
+
+Başarısız koşu 6 GiB / 2 GiB yazmayı amaçlıyor; ancak gerçek properties çıktısında
+`org.gradle.jvmargs` **yok**, yalnızca workers/parallel var. Expo properties
+writer'ı son newline'ı garanti etmez. Üretilmiş dosya `hermesEnabled=true` ile
+newline olmadan bittiğinde `cat >>` ilk JVM ayarını aynı satıra yapıştırır.
+Önceki heap satırı `sed` ile silindiği için amaçlanan heap uygulanmaz. Gradle'ın
+varsayılan heap'i 512 MiB'dir; eski log gerçek JVM heap'ini ölçmediğinden bu değer
+başarısız koşuda doğrudan ölçülmüş sonuç diye sunulmaz. Ayrıca CLI worker=2,
+dosyadaki worker=1'i eziyordu. Gerçek Java Properties okuyuculu regresyon EOF,
+duplicate key ve önemli native özelliklerin korunmasını doğrular.
+
+Dependency etkisi: başarılı baseline ile PR #58 arasında Expo 58.0.21,
+React Native 0.88.1, Reanimated 4.7.1, Worklets 0.13.0 ve RN Gradle plugin
+0.88.1 sürüm/integrity değerleri aynıdır. CLI/config/prebuild araçları güvenlik
+patch'leriyle değişmiştir; bunların heap maliyetini artırdığını gösteren bir
+ölçüm yoktur. Guava/OpenTelemetry/pypdf Android Gradle runtime bağımlılığı
+değildir. Kanıtlanan sorun CI properties yazımı ve çelişen worker ayarıdır;
+dependency sürümleri geri alınmadı.
+
+Yeni CI profili:
+
+| Koşul | Gradle heap / metaspace | Kotlin | Node | Gradle workers |
+| --- | --- | --- | --- | --- |
+| Etkin RAM ≥12 GiB (mevcut runner logu yaklaşık 15 GiB RAM, 14 GiB available) | 4 GiB / 1 GiB | in-process; daemon fallback 1.5 GiB / 512 MiB | 2 GiB | 1, parallel=false |
+| Etkin RAM 7–12 GiB | 2 GiB / 768 MiB | in-process; fallback 1 GiB / 384 MiB | 1 GiB | 1, parallel=false |
+
+Host RAM ve görünür cgroup sınırının küçüğü kullanılır, swap RAM sayılmaz.
+7 GiB altı runner açık hata ile reddedilir. Büyük runner'da nominal heap 6'dan
+4 GiB'e düşürülmüş, yardımcı süreçlere/OS/native compiler'a alan bırakılmıştır.
+Kotlin'in Gradle heap'ini başka daemon'lara kontrolsüz kopyalaması engellenir.
+`--no-daemon` persistent daemon bırakmaz; JVM argümanları için Gradle'ın tek
+kullanımlık build JVM'i açması normaldir. Yeni init script gerçek build JVM'inde
+heap ve worker/parallel değerlerini kontrol eder; sessizce yanlış bütçeyle
+derlemeye devam etmez. Build wrapper kernel OOM-kill veya Gradle başarısızlığını
+başarıya çeviremez.
+
+Beş saniyede bir toplam process RSS tepe değeri, minimum MemAvailable ve cgroup
+OOM-kill farkı ölçülür; sonuç `release-artifacts/android-memory/build.json`
+olarak CI artifact'ına eklenir. RSS toplamı shared page'leri çift sayabileceği
+için konservatif bir gözlemdir, unique memory değildir. Komut satırları/env veya
+heap dump yüklenmez. Debug ARM64 APK/lint ve optimized x86_64 release
+APK/AAB/lint ayrı matrix job'larında doğrulanır. Manifest/izinler, R8/Hermes,
+AAB imzası, 16 KiB alignment ve üç emulator cold start kontrolü korunmuştur.
+Gerçek native sonuçlar PR Checks ve açıklamasında raporlanır; yalnızca export
+başarısı native build başarısı sayılmaz.
+
+Referanslar: [Gradle JVM memory](https://docs.gradle.org/current/userguide/config_gradle.html),
+[Kotlin daemon inheritance](https://kotlinlang.org/docs/gradle-compilation-and-caches.html),
+[GitHub runner RAM](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

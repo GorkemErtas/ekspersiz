@@ -1,0 +1,25 @@
+// Runs in the build JVM, before expensive Kotlin DSL compilation; no environment or secrets logged.
+import java.lang.management.ManagementFactory
+
+gradle.beforeSettings { settings ->
+    if (gradle.parent == null) {
+        def properties = new Properties()
+        new File(gradle.startParameter.currentDir, 'gradle.properties').withInputStream { properties.load(it) }
+        def expected = (properties.getProperty('org.gradle.jvmargs') =~ /-Xmx(\d+)m/)
+        if (!expected.find()) throw new GradleException('CI heap property missing')
+        def expectedMiB = expected.group(1).toLong()
+        def actualMiB = Runtime.runtime.maxMemory().intdiv(1024 * 1024)
+        def workers = gradle.startParameter.maxWorkerCount
+        def parallel = gradle.startParameter.parallelProjectExecutionEnabled
+        println "CI_BUILD_JVM max_heap_mib=${actualMiB} expected_heap_mib=${expectedMiB} workers=${workers} parallel=${parallel}"
+        if (Math.abs(actualMiB - expectedMiB) > 128 || workers != 1 || parallel) {
+            throw new GradleException('Effective CI JVM/worker settings differ from the configured memory budget')
+        }
+        if (properties.getProperty('kotlin.compiler.execution.strategy') != 'in-process') {
+            throw new GradleException('CI Kotlin compilation must use the bounded build JVM')
+        }
+        println 'CI_BUILD_JVM_ARGS ' + ManagementFactory.runtimeMXBean.inputArguments.findAll {
+            it.startsWith('-Xmx') || it.startsWith('-XX:MaxMetaspaceSize=')
+        }.join(' ')
+    }
+}

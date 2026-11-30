@@ -181,26 +181,17 @@ jobs:
       - name: Configure Gradle memory for Android builds
         shell: bash
         run: |
-          # Expo prebuild generates android/gradle.properties on each clean CI runner.
-          # Replace Expo's conservative template defaults and leave headroom for Kotlin/Android workers.
-          sed -i '/^org.gradle.jvmargs=/d; /^org.gradle.workers.max=/d; /^org.gradle.parallel=/d' android/gradle.properties
-          cat >> android/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8
-          org.gradle.workers.max=1
-          org.gradle.parallel=false
-          EOF
-          echo 'Runner memory:'
+          # Detect host/cgroup RAM; safely replace properties even without an EOF newline.
           free -h
-          echo 'Effective Gradle memory settings:'
-          grep -E '^(org.gradle.jvmargs|org.gradle.workers.max|org.gradle.parallel)=' android/gradle.properties
+          node scripts/android-ci-memory.mjs configure android
       - name: Compile native modules and assemble a development APK
         if: matrix.variant == 'debug'
         working-directory: mobile-rn/android
-        run: ./gradlew :app:assembleDebug :app:lintDebug -PreactNativeArchitectures=arm64-v8a --max-workers=2 --no-daemon
+        run: node ../scripts/android-ci-memory.mjs run -- ./gradlew :app:assembleDebug :app:lintDebug -PreactNativeArchitectures=arm64-v8a --max-workers=1 --no-parallel --no-daemon -Pkotlin.compiler.execution.strategy=in-process -I ../scripts/android-ci-memory.init.gradle
       - name: Compile optimized release smoke bundle and run release lint
         if: matrix.variant == 'release'
         working-directory: mobile-rn/android
-        run: ./gradlew :app:bundleRelease :app:assembleRelease :app:lintRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --no-daemon
+        run: node ../scripts/android-ci-memory.mjs run -- ./gradlew :app:bundleRelease :app:assembleRelease :app:lintRelease -PreactNativeArchitectures=x86_64 --max-workers=1 --no-parallel --no-daemon -Pkotlin.compiler.execution.strategy=in-process -I ../scripts/android-ci-memory.init.gradle
       - name: Check effective permissions after all native manifest merges
         if: matrix.variant == 'debug'
         run: node scripts/check-android-manifest.mjs
@@ -233,6 +224,7 @@ jobs:
           path: |
             mobile-rn/android/app/build/reports/lint-results-*
             mobile-rn/release-artifacts/cold-start-ci/
+            mobile-rn/release-artifacts/android-memory/
           retention-days: 14
 
   staging:
