@@ -39,7 +39,20 @@
 		<httpcore5.version>5.4.3</httpcore5.version>
 		<log4j2.version>2.25.5</log4j2.version>
 		<postgresql.version>42.7.12</postgresql.version>
+		<!-- First fixed versions for GHSA-xxph-c9ww-hj94 / GHSA-ccrj-gw8r-854m.
+		     Keep the OpenTelemetry BOM aligned; do not upgrade Spring Boot for these fixes. -->
+		<guava.version>33.7.2-jre</guava.version>
+		<opentelemetry.version>1.67.0</opentelemetry.version>
 	</properties>
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>com.google.guava</groupId>
+				<artifactId>guava</artifactId>
+				<version>${guava.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 	<dependencies>
 		<!-- REST API ve Spring MVC -->
 		<dependency>

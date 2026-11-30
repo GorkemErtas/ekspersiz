@@ -7,7 +7,7 @@ pydantic==2.13.4
 uvicorn==0.51.0
 psycopg[binary]==3.2.10
 sentence-transformers==5.6.0
-pypdf==6.19.0
+pypdf==6.21.4
 # Pin security-sensitive transitive HTTP/TLS dependencies as well.
 urllib3==2.8.0
 certifi==2026.10.19
