@@ -99,7 +99,7 @@ export interface Inspection {
   vehicleModel: string;
   vehicleModelYear: number;
   vehicleMileage: number;
-  userId: number;
+  userId: number | null;
   imagePath: string | null;
   contextImagePath?: string | null;
   schemaVersion?: string | null;

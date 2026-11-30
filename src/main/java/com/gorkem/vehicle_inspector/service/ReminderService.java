@@ -123,7 +123,7 @@ public class ReminderService {
                 reminder.getSourceDate(), reminder.getSourceMileage(),
                 reminder.getIntervalMonths(), reminder.getIntervalMileage(),
                 reminder.getFirstInspection(),
-                reminder.getCompletedAt(), reminder.getCreatedBy().getId(),
-                reminder.getCreatedBy().getFullName());
+                reminder.getCompletedAt(), reminder.getCreatedBy() == null ? null : reminder.getCreatedBy().getId(),
+                reminder.getCreatedBy() == null ? "Silinmiş kullanıcı" : reminder.getCreatedBy().getFullName());
     }
 }

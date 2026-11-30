@@ -96,7 +96,7 @@ public final class DamageInspectionMapper {
                 inspection.getVehicle().getModel(),
                 inspection.getVehicle().getModelYear(),
                 inspection.getVehicle().getMileage(),
-                inspection.getUser().getId(),
+                inspection.getUser() == null ? null : inspection.getUser().getId(),
                 inspection.getImagePath(),
                 inspection.getStatus(),
                 inspection.getReportStatus(),

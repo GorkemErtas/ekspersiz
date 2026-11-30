@@ -91,7 +91,7 @@ public class MaintenanceService {
                 record.getMaintenanceType(), record.getMaintenanceDate(), record.getMileage(),
                 record.getCost(), record.getNote(), record.getNextRecommendedDate(),
                 record.getNextRecommendedMileage(), record.getIntervalMonths(),
-                record.getIntervalMileage(), record.getCreatedBy().getId(),
-                record.getCreatedBy().getFullName(), record.getCreatedAt());
+                record.getIntervalMileage(), record.getCreatedBy() == null ? null : record.getCreatedBy().getId(),
+                record.getCreatedBy() == null ? "Silinmiş kullanıcı" : record.getCreatedBy().getFullName(), record.getCreatedAt());
     }
 }
