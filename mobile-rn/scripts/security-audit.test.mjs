@@ -27,9 +27,13 @@ const report = () => ({
     expo: { severity: 'high', via: ['@expo/cli'] },
   },
 });
-test('only the reviewed tooling chain is temporarily accepted', () => {
-  assert.equal(evaluateAudit(report(), date).accepted.length, 3);
-  assert.deepEqual(evaluateAudit(report(), date).blocked, []);
+test('the former tooling exception cannot accept findings even with an old clock', () => {
+  assert.deepEqual(evaluateAudit(report(), date).accepted, []);
+  assert.deepEqual(evaluateAudit(report(), date).blocked, [
+    'zod',
+    '@expo/cli',
+    'expo',
+  ]);
 });
 test('new advisories, runtime packages and critical findings fail the gate', () => {
   for (const [name, finding] of [

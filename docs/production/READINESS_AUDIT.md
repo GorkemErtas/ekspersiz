@@ -1,5 +1,9 @@
 # Production readiness audit — 30 Ekim 2026
 
+**30 Kasım 2026 güncellemesi:** Bu dosyadaki eski dependency/istisna durumu
+[bağımlılık güvenliği düzeltmesi](#dependency-security-2026-11-30) ile güncellenmiştir.
+Tarihsel incelemenin diğer bulguları bu dependency PR'ı kapsamında kapatılmış sayılmaz.
+
 Bu rapor `e74a537` audit çalışmasının kaydıdır. Sonraki Android production hazırlığı, koşullu build koruması, mevcut upload key ve sürüm/servis eşleştirmeleri [ANDROID_RELEASE.md](ANDROID_RELEASE.md) içinde güncellenir. Aşağıdaki eski "production build engelli" bulgusu artık bu koşullu akışla ele alınır; fiziksel cihaz/mağaza kabulü hâlâ yayın kapısıdır.
 
 Karar: **henüz production yayınına hazır değil.** Kritik yerel düzeltmeler uygulandı; mağaza, gerçek cihaz ve staging kabul kapıları açık. Production build koruması kaldırılmadı.
@@ -131,3 +135,74 @@ node scripts/check-android-manifest.mjs
 Android SDK cache erişimi veya registry ağ kısıtı varsa başarısız kontrolü başarılı saymayın. Audit JSON yerelde `mobile-rn/coverage/npm-audit.json`; Android log'u bu çalışmada `mobile-rn/.expo/audit-android-build-final.log`; bu çıktılar git dışında kalır. Güncel RN tekrar komutları `mobile-rn` içinde `npm run typecheck`, `npm run lint`, `npm test -- --ci`, `npm run test:ci-scripts` ve `npm run audit:ci`; backend/AI komutları `mvnw.cmd -B "-Dtest=*Test,*IT" test` ve `ai-service` içinde `python -m unittest discover -s tests -q`.
 
 FastAPI'nin isteğe bağlı native görsel sözleşme testi için React Native hazırlayıcısının ürettiği `detail.jpg` ve `overview.jpg` dosyalarının dizinini `MOBILE_IMAGE_CONTRACT_DIR` ile verin. 48 MP reddetme fixture'ı artık `ai-service/tests/fixtures/` içindedir; normal AI testleri Flutter gerektirmez. Önceki `FLUTTER_IMAGE_CONTRACT_DIR` sonucu yukarıda tarihsel olarak korunur. Bu testte de Gemini provider mock'tur.
+
+<a id="dependency-security-2026-11-30"></a>
+
+## 30 Kasım 2026 — bağımlılık güvenliği düzeltmesi
+
+Başlangıç `origin/master`: `e331fc7407d7edb44cf0b9dc0112ee8f0ee48064`
+(PR #57 normal merge). Branch: `fix/dependency-security`. Önce bu commit'in
+Maven runtime envanteri ve mevcut npm lockfile'ı yeniden tarandı. OSV: **222
+paket, 0 sorgu hatası, 3 pakette 20 advisory**. npm: **33 moderate, 2 high**;
+süresi dolan istisna nedeniyle mevcut gate high bulgularını reddetti. Bunlar
+birbirinden bağımsız 35 advisory değildir; npm transitif etkilenen paketleri de sayar.
+
+| Bulgu | Doğrulanan zincir | Uygulanan sürüm / durum | Uyumluluk yaklaşımı |
+| --- | --- | --- | --- |
+| [Guava / GHSA-xxph-c9ww-hj94](https://github.com/advisories/GHSA-xxph-c9ww-hj94) | `google-api-client:2.8.1 → guava:33.1.0-jre`; diğer Google istemcilerinin istekleri Maven mediation ile bu sürüme düşüyordu. | `33.7.2-jre`; ilk düzeltilmiş JRE sürümü. Güncel OSV sorgusunda bulgu yok. | Direct Google SDK ve Spring Boot sürümleri korunur. `dependencyManagement` bütün Guava yollarını aynı 33.x JRE sürümünde toplar; `failureaccess` da bağımlılığın gerektirdiği 1.0.3'e geçer. |
+| [OpenTelemetry / GHSA-ccrj-gw8r-854m](https://github.com/advisories/GHSA-ccrj-gw8r-854m) | `firebase-admin:9.10.0 → google-cloud-storage:2.68.0 → opentelemetry-api/sdk`; talep edilen 1.57.0, Boot BOM tarafından 1.62.0'a yönetiliyordu. | BOM `1.67.0`; API/context/common/SDK modülleri birlikte hizalandı. Güncel OSV sorgusunda bulgu yok. | Spring Boot **4.1.0** ve Google SDK'ları değiştirilmez. Tek API JAR'ını farklı sürümde bırakmak yerine mevcut Boot property mekanizması kullanılır. |
+| pypdf — 18 advisory | `requirements.txt → requirements-runtime.txt → pypdf==6.19.0`; başka bir paketin getirdiği transitif bağımlılık değildir. | `6.21.4`; önceki 18 kaydın fixed sınırlarının en büyüğü, aynı 6.x serisinde. Güncel OSV sorgusunda bulgu yok. | Production pin'i ve AI CI pin'i birlikte güncellenir. Gerçek iki sayfalı PDF ile başlık, metin ve sayfa işaretleri ingestion regresyonu eklendi. |
+| [Zod / GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), CLI'ye yayılan 2 high | Önce `expo:58.0.21 → @expo/cli:58.1.17 → zod:3.25.76`. Ayrıca `eslint-config-expo:58.0.4 → eslint-plugin-react-hooks:7.1.1 → zod`. | Mevcut semver aralığında CLI `58.1.22`; upstream CLI artık doğrudan Zod 3 kullanmıyor. Kalan ESLint zinciri, desteklediği `^3.25.0 || ^4.0.0` aralığında `zod:4.6.7` çözümler. İki high da yok. | Expo **58.0.21**, RN **0.88.1**, React **19.3.0** korunur. Uyumsuz Zod major override'ı uygulanmaz. |
+| [glob / GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) | `expo → @expo/fingerprint → glob:13.0.6`; `jest:30.5.2 → @jest/core/reporters/… → glob:10.5.0`. | Etkilenen `>=9.0.0 <=14.0.1` aralığına dar override: `14.0.2`, ilk fixed sürüm. | Jest/Expo için framework downgrade veya `audit fix --force` kullanılmaz. Bu transitif major geçişinde CLI/config, lint, Jest, fingerprint/OTA scriptleri ve iki platform export'u doğrulama kapsamıdır. |
+| [minimatch / GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | `glob → minimatch`; ayrıca `eslint-config-expo → @typescript-eslint/typescript-estree → minimatch:10.2.6` ve `@expo/fingerprint → minimatch:10.2.6`. | Etkilenen `>=7.0.0 <11.0.1` aralığına dar override: `11.0.1`, ilk fixed sürüm. | Etkilenmeyen legacy `glob:7.2.3` / `minimatch:3.1.5` API'ları zorla değiştirilmez. Yeni sürümlerin Node gereksinimleri mevcut `.nvmrc` **24.21.0** ile uyumludur. |
+| node-forge — 4 moderate advisory | `@expo/cli → node-forge`; `expo-updates → @expo/code-signing-certificates → node-forge`. | Mevcut `^1.4.0` aralığında `1.4.2 → 1.4.4`; npm bulguları yok. | Doğrudan framework ve imzalama akışı değiştirilmez; mevcut export/config ve yayın yapmayan OTA testleri korunur. |
+
+pypdf fixed sınırları: `GHSA-39mj-jf6j-2qj3`, `GHSA-7mh2-4gg2-979f`
+→ 6.20.0; `GHSA-9mx8-4j7g-633p`, `GHSA-qfv9-64jg-mh7p` → 6.20.1;
+`GHSA-6vvc-x485-93v7`, `GHSA-cgf9-327m-v77c`, `GHSA-f54x-cmq8-qg57`
+→ 6.21.0; `GHSA-5hx5-vpf9-5wcv` → 6.21.1;
+`GHSA-6c7f-9265-g8fw`, `GHSA-gmh7-3g9r-mjh5`, `GHSA-jr96-gvgh-j3r4`
+→ 6.21.2; `GHSA-42gh-23hr-vphw`, `GHSA-4vqv-7265-gm2w`,
+`GHSA-62m5-6wh8-28x7`, `GHSA-x3rh-gjgm-fmqc` → 6.21.3;
+`GHSA-5849-834g-hvw5`, `GHSA-cggf-277g-3q54`, `GHSA-mfr5-77xh-9j7h`
+→ 6.21.4. [Upstream 6.21.4 release](https://github.com/py-pdf/pypdf/releases/tag/6.21.4).
+node-forge kayıtları: [Ed25519](https://github.com/advisories/GHSA-6889-vf6x-f3g5),
+[TLS compression](https://github.com/advisories/GHSA-w4xr-hqv8-ch44),
+[HTTP trimming](https://github.com/advisories/GHSA-6cv4-p8m7-4r25),
+[TLS session](https://github.com/advisories/GHSA-j8rw-jp99-435v).
+
+Son taramalar: **OSV 222 paket / 0 hata / 0 advisory; npm tüm seviyelerde 0
+bulgu / accepted=[]**. Kapsam Java'nın çözümlenmiş runtime bağımlılıkları,
+Python requirements pin'leri ve npm lockfile'daki runtime/dev paketleridir;
+Python'ın pinlenmemiş bütün transitif paketlerini taradığı iddia edilmez.
+OSV sorgularında yalnızca paket adı/sürümü gönderildi. Raporlar yerelde ignored
+`target/dependency-security-{before,after}-{osv,npm}.json` altında tutulur.
+
+`package-lock.json` npm ile yeniden üretildi ve temiz `npm ci --ignore-scripts`
+kurulumu geçti. Süresi dolan high tooling istisnası tamamen kaldırıldı;
+geçmiş tarih verilse dahi high/critical bulguları reddeden regresyon korundu.
+OSV gate'i, registry erişim/yanıt doğrulaması ve runtime source-map güvenlik
+kontrolü kapatılmadı. Migration, ödeme/kredi kodu ve canlı konfigürasyon değişmedi.
+Production DB, gerçek ödeme, deploy veya merge yapılmadı.
+
+Yerel doğrulama (düzeltilmiş bağımlılıklarla):
+
+- Backend/gerçek PostgreSQL: **450 test, 0 failure/error, 2 skip**. Docker olmayan
+  yerelde mevcut `AiAssistantBusinessConcurrencyIT` ve
+  `AiAssistantServiceConcurrencyIT` atlandı; ayrı PostgreSQL kredi/security
+  testleri çalıştırıldı. Startup/Flyway smoke kontrolü CI'da ayrıca yürütülür.
+- AI: **70 test, 69 geçti, 1 skip**. `MOBILE_IMAGE_CONTRACT_DIR` ile native
+  hazırlanmış görseller gerektiren mevcut optional contract testi atlandı;
+  yeni gerçek PDF ingestion regresyonu geçti. `pip check`: çakışma yok.
+- Mobil: TypeScript, ESLint (`--max-warnings=0`), **138 Jest testi** ve
+  **55 CI script testi** geçti. Expo SDK bundled-version uyumu ve development
+  identity/permissions/production-secret guard kontrolleri geçti.
+- Android **ve** iOS Hermes export: geçti; her kaynak haritasında **2136 kaynak**
+  runtime gate'inden geçti. Bu JS/Hermes export sonucudur; fiziksel cihaz veya
+  iOS Xcode native build sonucu değildir. Export yalnızca development kimliği,
+  dotenv kapalı ve localhost API adresiyle üretildi; publish yapılmadı.
+- OSV inventory/failure-handling script testleri **5/5** geçti. Güvenlik
+  taramalarının 0 sonucu registry/OSV erişimiyle alındı, ağ hatası temiz sonuç
+  olarak sunulmadı. Ayrıntılı GitHub sonuçları PR açıklamasında tutulur.
+- Yayın yapmayan gerçek EAS CLI fixture'ları **10/10** geçti; upload, staging
+  veya production publish komutu çalıştırılmadı.

@@ -2,11 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Temporary tooling exception, reviewed in docs/production/READINESS_AUDIT.md.
-// Never accept new advisories or silently use npm audit fix --force.
-const acceptedUrl = 'https://github.com/advisories/GHSA-mrhx-c7xc-m3w5';
-const toolingPackages = new Set(['zod', '@expo/cli', 'expo']);
-export function evaluateAudit(report, now = new Date()) {
+// The former Expo/Zod exception expired on 2026-11-30. All high/critical findings
+// now fail regardless of package, advisory or clock. Never use audit fix --force.
+export function evaluateAudit(report) {
   if (
     report?.error ||
     report?.auditReportVersion !== 2 ||
@@ -14,38 +12,12 @@ export function evaluateAudit(report, now = new Date()) {
     !report.metadata?.vulnerabilities
   )
     throw new Error('npm audit did not return a valid registry report.');
-  const accepted = [],
-    blocked = [];
-  const knownChain = (name, visited = new Set()) => {
-    if (visited.has(name) || !toolingPackages.has(name)) return false;
-    visited.add(name);
-    const vulnerability = report.vulnerabilities[name];
-    return vulnerability?.via?.some((via) =>
-      typeof via === 'string'
-        ? knownChain(via, visited)
-        : via.url === acceptedUrl &&
-          via.name === 'zod' &&
-          via.severity === 'high',
-    );
-  };
+  const blocked = [];
   for (const [name, finding] of Object.entries(report.vulnerabilities)) {
     if (!['high', 'critical'].includes(finding.severity)) continue;
-    const unknownAdvisory = finding.via.some(
-      (via) =>
-        typeof via !== 'string' &&
-        ['high', 'critical'].includes(via.severity) &&
-        via.url !== acceptedUrl,
-    );
-    if (
-      finding.severity === 'high' &&
-      !unknownAdvisory &&
-      knownChain(name) &&
-      now < new Date('2026-11-30T00:00:00Z')
-    )
-      accepted.push(name);
-    else blocked.push(name);
+    blocked.push(name);
   }
-  return { accepted, blocked, counts: report.metadata.vulnerabilities };
+  return { accepted: [], blocked, counts: report.metadata.vulnerabilities };
 }
 
 if (
