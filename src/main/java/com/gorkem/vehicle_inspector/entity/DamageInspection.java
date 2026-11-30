@@ -27,13 +27,10 @@ public class DamageInspection {
     )
     private Vehicle vehicle;
 
-    @ManyToOne(
-            fetch = FetchType.LAZY,
-            optional = false
-    )
+    // Historical company records survive deletion of their creator's personal account.
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "user_id",
-            nullable = false,
             foreignKey = @ForeignKey(
                     name = "fk_inspection_user"
             )

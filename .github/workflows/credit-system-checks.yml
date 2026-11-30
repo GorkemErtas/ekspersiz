@@ -48,10 +48,12 @@ jobs:
         run: |
           createdb vehicle_inspector_test
           createdb security_audit_test
+          createdb authorization_privacy_test
       - name: Run backend, security and isolated PostgreSQL persistence tests
         run: |
           chmod +x ./mvnw
           ./mvnw -B '-Dtest=*Test,*IT' \
             -Dcredit.test.jdbc-url=jdbc:postgresql://127.0.0.1:5432/credit_system_test -Dcredit.test.username=credit_test \
             -Dinspection.test.jdbc-url=jdbc:postgresql://127.0.0.1:5432/vehicle_inspector_test -Dinspection.test.username=credit_test \
+            -Dprivacy.test.jdbc-url=jdbc:postgresql://127.0.0.1:5432/authorization_privacy_test -Dprivacy.test.username=credit_test \
             -Dsecurity.test.jdbc-url=jdbc:postgresql://127.0.0.1:5432/security_audit_test -Dsecurity.test.username=credit_test test
