@@ -400,6 +400,128 @@ Canlı Play satın alımı, gerçek imzalı cihaz token'ı ve üretim migration'
 Eski opt-in `InspectionPersistenceTest` ayrı `inspection.test.jdbc-url` gerektirir;
 kredi testinin yerine geçmez ve bu doğrulama koşusunda etkinleştirilmedi.
 
+## V21 — RevenueCat uzlaştırması (29 Kasım 2026)
+
+Bu değişiklik production üzerinde çalıştırılmadı. Kullanıcının verdiği bilgiye göre
+bugüne kadar gerçek ücretli abonelik/paket satışı yok ve mevcut kullanıcılar Free.
+V1–V20 değişmez; V21 bakiye, borç, satın alma sahibi veya dönem tahsisini değiştirmez.
+Yeni tablolar iş sırası/lease/hız sınırı içindir. Eski satın almaların mağaza ve tarih
+metadata'sı tahmin edilmez; yalnızca doğrulanmış API/webhook verisiyle doldurulur.
+
+Akış: kısa transaction içinde canonical kullanıcı + 90 saniyelik lease alınır;
+RevenueCat V1/V2 çağrıları transaction ve finansal kilitler dışında yapılır; ikinci
+kısa transaction kullanıcıyı tekrar yükleyip lease, revision, son provider snapshot
+ve webhook zamanını denetler. Webhook sırasında gelen yeni bilgi eski fetch'i
+geçersiz kılar. Finansal uygulama, dönem kimliği, ilk sahip, kredi/borç mahsuplaşması
+ve ledger idempotency kontrollerini aynı transaction içinde korur. Transaction
+içinden sync/webhook başlatılması reddedilir; HTTP katmanında da ayrı kontrol vardır.
+
+Webhook önce olay kaydını ve yeniden deneme niyetini atomik kaydeder. Consumable
+olayları aynı transaction içinde ledger'a uygulanır. Abonelik sinyalinin API
+doğrulaması bundan sonra yapılır. Provider hatasında kayıtlı sinyal kaybolmaz;
+webhook ACK'si aboneliğin o anda değiştiği anlamına gelmez. Geçersiz auth/payload
+bu kabul yoluna giremez. API başarısızlığı veya tarihsiz/eski snapshot, geçerli
+aboneliği iptal etmez ve mevcut finansal durumu değiştirmez.
+
+Arka plan işi mevcut Spring scheduler altyapısında ayrı tek thread kullanır.
+Varsayılan başlangıç/bekleme 60 saniye, batch en fazla 5 müşteri, batch için yeni
+müşteri başlatma bütçesi 45 saniyedir; başlayan son bounded HTTP işlemi bunu
+aşabilir. Aktif/yakın geçmişteki production abonelikleri ve production satın alma
+kayıtları seçilir. Free kullanıcı tablosu taranmaz; başarısız Free manuel sync'i
+kendiliğinden arka plan adayına dönüşmez. Sandbox sinyalleri manuel/webhook
+doğrulamasını sürdürebilir, sandbox abonelik/paketleri periyodik production
+aday listesine alınmaz. Mevcut allowlist ve canonical sahiplik kontrolleri korunur.
+
+Abonelikler normalde 6 saatte bir, ücretli/grace sınırı yaklaşıyorsa sınırdan
+yaklaşık 1 dakika sonra kontrol edilir (en az 5 dakika aralık). Süresi bitmiş
+abonelikler dönem sonundan itibaren 30 gün, production webhook'la değişen
+hesaplar sinyalden itibaren 30 gün izlenir. Bilinen production paketleri günlük
+kontrol edilir; eksik V2 doğrulaması exponential backoff ile yeniden kontrol oluşturur.
+Fetch başına en fazla 3 V2 satın alma sorgusu yapılır; deneme tarihi sıralaması
+tek bir başarısız kaydın diğer kayıtları sürekli engellemesini önler.
+
+Replica'lar PostgreSQL lease'i ve ortak saniyede en fazla bir HTTP başlangıcı
+sınırını paylaşır. Her replica'da en fazla 2 eşzamanlı provider isteği ve yeniden
+kullanılan JDK HttpClient havuzu vardır. Bağlantı timeout'u 3, istek timeout'u
+8 saniyedir. IO/500/502/503/504 için en fazla 2 deneme; 401/403 için retry yoktur.
+429, Retry-After saniyesi boyunca ortak cooldown oluşturur (başlık yoksa 60 sn).
+V2 sorgularına başlanması için ayrıca 20 saniyelik fetch bütçesi vardır.
+Kalıcı iş hataları 60 saniyeden başlayan exponential backoff + jitter ile
+en fazla 6 saate çıkar. Bekleme sırasında DB bağlantısı veya transaction tutulmaz.
+
+`billing_reconciliation` logları tamamlanan/hatalı/ertelenen iş, gecikmiş iş sayısı,
+en eski gecikme, metadata eksiği ve batch süresini içerir. Kullanıcı, e-posta,
+provider customer/transaction ID, token veya provider gövdesi eklenmez. Aynı
+sayaç/gauge'lar yerel platform JMX üzerinde
+`com.gorkem.vehicle_inspector:type=BillingReconciliation` adıyla erişilebilir.
+Yeni public HTTP metrics endpoint'i veya uzak JMX portu açılmaz. Railway'de bu
+sayaçların/logların toplanması ve alarm yönlendirmesi bu PR ile doğrulanmış değildir.
+Operatör için öneri: ardışık hatalar, 15 dakikayı aşan due lag, büyüyen pending
+ve sıfırdan büyük metadata_pending için alarm; bu eşikler deployment sonrası
+gerçek trafik hacmiyle doğrulanmalıdır. Sayaçlar process restart'ında sıfırlanır.
+
+Sınırlar: webhook'u da SDK/manual sync'i de hiç ulaşmayan ilk satın alma/transfer
+alıcısını, bütün Free kullanıcıları sorgulamadan keşfetmek mümkün değildir.
+Bilinen eski hesap ve satın alma kayıtları uzlaştırılır; bilinmeyen yeni alıcı
+canonical SDK sync'i veya RevenueCat webhook replay'iyle keşfedilir. V1'de olmayan
+paketlerin refund/reversal kontrolü doğrulanmış store metadata'sı ve V2
+`customer_information:purchases:read` yetkisi gerektirir; eksik yetki/metadata
+kredi veya borcu varsayımla değiştirmez. Manuel sync de aynı doğrulama yolunu
+kullanır. Provider'daki gecikme/outage için sıfır gecikme garantisi yoktur.
+
+Deployment/rollback prosedürü (uygulanmadı):
+
+1. Staging'de V20→V21 Flyway, iki replica ve webhook replay/manuel sync kontrollerini
+   çalıştırın. Production'da gerçekten ödeme kaydı bulunmadığı bilgisini yetkili
+   operatör doğrulasın; bu görev production DB'ye bağlanmadı.
+2. V21 öncesi doğrulanmış backup/PITR ve geri dönüş artifact'i bulunsun. Railway
+   rollout'un eski/yeni writer overlap süresini kontrol edin. Kısa kontrollü
+   billing cutover/drain tercih edin; migration tamamlanana kadar yeni backend
+   readiness başarılı sayılmamalıdır. Eski writer'ların bitmesini bekleyin.
+3. V21 trigger'ı V20 abonelik yazımlarını revision'a yansıtır ve yeni worker'ın
+   o sırada aldığı snapshot'ı reddettirir. V20 kodu yeni snapshot watermark
+   protokolünü bilmez: bu trigger, süresiz karışık sürümde bütün eski writer
+   davranışlarının güvenli olduğunu kanıtlamaz. Eski uzun transaction'lar lock
+   timeout/backoff oluşturabilir. Uzun süreli karışık writer çalıştırmayın.
+4. Yeni sürümde health, Flyway sürümü, due lag/failure ve temiz ödeme akışını
+   izleyin. Mevcut HMAC/authorization, sandbox allowlist veya V2 yetkilerini
+   test geçirmek için gevşetmeyin. Canlı ödeme ile doğrulama bu çalışma kapsamında yoktur.
+5. Rollback gerekiyorsa yeni scheduler/replica'ları durdurup in-flight işleri
+   drain edin; ardından PR #56 artifact'ine dönün. V21'i drop/undo etmeyin,
+   V1–V20 dosyalarını değiştirmeyin, ledger/bakiye/borç restore etmeyin.
+   Ek tablolar/kolonlar eski backend'e additive uyumludur; yeni otomatik
+   uzlaştırma durur ve webhook/manual sync eski davranışına döner.
+   Tekrar ilerlemede 90 saniye içinde süresi dolan lease'ler yeniden alınabilir.
+
+RevenueCat canlı ayarları kullanıcı tarafından doğrulandı: Restore Behavior
+`Transfer to new App User ID`, ayrı sandbox restore davranışı kapalı,
+Sandbox testing access `Anybody`. Bu PR dashboard ayarlarını değiştirmez.
+
+- [RevenueCat V1 sözleşmesi](https://www.revenuecat.com/docs/api-v1)
+- [RevenueCat V2 hız sınırı](https://www.revenuecat.com/docs/api-v2)
+- [V2 satın alma sorgusu ve yetki](https://www.revenuecat.com/docs/api-v2/purchase)
+
+Bu aşamadaki bağımlılık kontrolü (29 Kasım 2026): yalnızca paket adı/sürümü
+paylaşılarak OSV'de 222 paket sorgulandı, sorgu hatası yok. Guava 33.1.0-jre
+(1), OpenTelemetry API 1.62.0 (1) ve pypdf 6.19.0 (18) için toplam 20 advisory
+bulundu; `--fail-on-findings` başarısız döndü. Bunlar bu PR'da dependency değişikliği
+yapılmadan ayrı bağımlılık PR'ına bırakılmış mevcut risklerdir. npm kontrolü
+32 moderate / 2 high bildirdi; mevcut dar Expo/Zod istisnası nedeniyle geçti.
+İstisnanın sonu `2026-11-30T00:00:00Z` (30 Kasım 03:00 Türkiye); süresi
+uzatılmadı ve kontrol kapatılmadı. Bu tarihten sonraki geçiş sonucu yeniden
+kontrol edilmelidir. Güvenlik taraması temiz sonucu verilmemektedir.
+
+Yerel doğrulama: tam backend turu 447 test, 0 failure/error, Docker bulunmadığı
+için mevcut `AiAssistantBusinessConcurrencyIT` ve `AiAssistantServiceConcurrencyIT`
+atlandı. Son ödeme değişiklikleri için ayrıca 85 test (PostgreSQL bütünlüğü,
+12 uzlaştırma concurrency/regresyon senaryosu, scheduler ve servis/HTTP) geçti.
+Yanıt gövdesi süresince concurrency sınırını da kapsayan son HTTP turu 6/6 geçti.
+V20→V21 gerçek Flyway koruma testi geçti. Mobil 138/138, CI scriptleri 55/55,
+yayın yapmayan OTA CLI fixture'ları 10/10 ve bağımlılık script unit testleri 5/5
+geçti. İlk fixture uyarlama turlarındaki hatalar giderildi; güvenlik kontrolleri
+gevşetilmedi. PostgreSQL testleri yalnızca localhost'taki disposable veritabanları
+üzerinde yürütüldü. GitHub sonuçları PR üzerinde ayrıca takip edilir.
+
 ## Sağlayıcı belgeleri
 
 - [Play Integrity kurulumu](https://developer.android.com/google/play/integrity/setup)

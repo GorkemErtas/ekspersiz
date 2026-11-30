@@ -358,11 +358,22 @@ public class CreditWalletService {
     @Transactional
     public void reconcilePurchase(User user,String productId,String transactionId,LocalDateTime purchasedAt,
             boolean sandbox,java.time.Instant observedAt,java.time.Instant syncStartedAt) {
+        reconcilePurchaseState(user,productId,transactionId,purchasedAt,sandbox,observedAt,syncStartedAt,false);
+    }
+
+    /** Both missed refunds and reversals require a current, fenced provider proof. */
+    @Transactional
+    public void reconcilePurchaseState(User user,String productId,String transactionId,LocalDateTime purchasedAt,
+            boolean sandbox,java.time.Instant observedAt,java.time.Instant syncStartedAt,boolean refunded) {
+        if(observedAt==null || syncStartedAt==null) return;
         if (productId==null || (CreditCatalog.find(productId)==null
                 && !Set.of("analysis_1","analysis_3","analysis_10").contains(productId))) return;
         if (sandbox && !sandboxPolicy.allowsPurchase(user,productId)) return;
+        // Remember whether this is a newly attributed purchase: its grant and refund must be atomic.
+        lockPurchases(java.util.List.of(transactionId));
+        boolean existed=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_purchases WHERE transaction_id=? AND environment IN (?,'LEGACY'))",
+                Boolean.class,transactionId,sandbox?"SANDBOX":"PRODUCTION"));
         applyPurchase(user,productId,transactionId,purchasedAt,"NON_RENEWING_PURCHASE",sandbox,null);
-        if (observedAt==null || syncStartedAt==null) return;
         var rows=jdbc.queryForList("SELECT * FROM credit_purchases WHERE transaction_id=? AND environment IN (?, 'LEGACY') ORDER BY environment='LEGACY' DESC",
                 transactionId,sandbox?"SANDBOX":"PRODUCTION");
         if (rows.isEmpty()) return;
@@ -371,11 +382,11 @@ public class CreditWalletService {
         if (sandbox && "LEGACY".equals(old.get("environment"))) return;
         var last=(Timestamp)old.get("state_event_at");
         var snapshot=(Timestamp)old.get("state_snapshot_at");
-        if (old.get("account_id")!=null && Boolean.TRUE.equals(old.get("refunded"))
-                && !((Timestamp)old.get("state_recorded_at")).toInstant().isAfter(syncStartedAt)
+        if (old.get("account_id")!=null
+                && (!existed || !((Timestamp)old.get("state_recorded_at")).toInstant().isAfter(syncStartedAt))
                 && (snapshot==null || observedAt.isAfter(snapshot.toInstant()))
                 && (last==null || observedAt.isAfter(last.toInstant())))
-            applyPurchaseState(old,"API_RECONCILED",observedAt);
+            applyPurchaseState(old,refunded?"API_REFUNDED":"API_RECONCILED",observedAt);
     }
 
     private void applyPurchase(User user, String productId, String transactionId, LocalDateTime purchasedAt,
@@ -451,8 +462,8 @@ public class CreditWalletService {
     }
 
     private void applyPurchaseState(Map<String,Object> old,String eventType,java.time.Instant eventAt) {
-        boolean refund="CANCELLATION".equals(eventType);
-        boolean snapshot="API_RECONCILED".equals(eventType);
+        boolean refund="CANCELLATION".equals(eventType) || "API_REFUNDED".equals(eventType);
+        boolean snapshot="API_RECONCILED".equals(eventType) || "API_REFUNDED".equals(eventType);
         var last=(Timestamp)old.get("state_event_at");
         if (last!=null) {
             // An unversioned manual snapshot cannot overwrite an explicitly ordered webhook.

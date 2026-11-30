@@ -194,11 +194,12 @@ class BillingCreditIntegrityPersistenceTest {
         event("new-reverse","REFUND_REVERSED","dated",user(),40,false);
         assertEquals(5,available(user(),false));
     }
+    private long snapshotSequence;
     private RevenueCatCustomer receipt(String transaction,Instant start,Instant end,boolean sandbox) {
-        return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly:monthly",start,end,null,true,false,false,sandbox,"play_store",transaction,"subscription-root")),List.of(),null,FIRST);
+        return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly:monthly",start,end,null,true,false,false,sandbox,"play_store",transaction,"subscription-root")),List.of(),null,FIRST,fixture.clock.instant.plusMillis(++snapshotSequence));
     }
     private RevenueCatCustomer appleReceipt(String transaction,Instant start) {
-        return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly",start,start.plus(Duration.ofDays(30)),null,true,false,false,false,"app_store",transaction,null)),List.of(),null,FIRST);
+        return new RevenueCatCustomer(List.of(new RevenueCatSubscription("eksper_business_monthly",start,start.plus(Duration.ofDays(30)),null,true,false,false,false,"app_store",transaction,null)),List.of(),null,FIRST,fixture.clock.instant.plusMillis(++snapshotSequence));
     }
     private void subscriptionEvent(String id,String transaction,String original,User actor,Instant start) {
         billing.processRevenueCatWebhook("integrity-test-secret",null,"""
@@ -292,7 +293,7 @@ class BillingCreditIntegrityPersistenceTest {
     @Test void undatedCurrentApiSnapshotCannotClearARefund() {
         buy("undated"); event("refund","CANCELLATION","undated",user(),10,false);
         var dated=unrefundedSnapshot("undated",20);
-        assertEquals("PURCHASE_RECONCILIATION_PENDING",sync(other(),new RevenueCatCustomer(dated.subscriptions(),dated.purchases(),null,SECOND)).status().verificationStatus());
+        assertEquals("BILLING_SYNC_PENDING",sync(other(),new RevenueCatCustomer(dated.subscriptions(),dated.purchases(),null,SECOND)).status().verificationStatus());
         assertEquals(0,available(user(),false)); verifyNoInteractions(purchaseStates);
     }
     @Test void apiObservationTimeDoesNotSuppressADelayedRealRefundAndAnOldSnapshotCannotUndoIt() {
@@ -326,15 +327,16 @@ class BillingCreditIntegrityPersistenceTest {
         assertEquals(0,available(user(),false));
         assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='unsupported'",Boolean.class));
     }
-    @Test void aWebhookSyncDoesNotAddV2NetworkReadsButManualSyncCanRepairTheMissedReversal() {
+    @Test void webhookAndManualSyncBothUseTheFencedReconciliationPath() {
         buy("manual-only"); event("refund","CANCELLATION","manual-only",user(),10,false);
         var snapshot=unrefundedSnapshot("manual-only",40);
         when(provider.getCustomer(FIRST)).thenReturn(new RevenueCatCustomer(List.of(),snapshot.purchases(),null,FIRST,snapshot.observedAt()));
         billing.processRevenueCatWebhook("integrity-test-secret",null,"""
             {"event":{"id":"sync-signal","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s"}}
             """.formatted(FIRST));
-        assertEquals(0,available(user(),false)); verifyNoInteractions(purchaseStates);
+        assertEquals(0,available(user(),false)); verify(purchaseStates).currentState(any());
         when(purchaseStates.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
+        when(provider.getCustomer(FIRST)).thenReturn(unrefundedSnapshot("manual-only",41));
         billing.sync(user().getEmail()); assertEquals(5,available(user(),false));
     }
     private void company(User owner,long id) {
@@ -343,6 +345,8 @@ class BillingCreditIntegrityPersistenceTest {
         jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (?,?,'OWNER',?)",id,owner.getId(),now());
     }
     private com.gorkem.vehicle_inspector.dto.response.BillingOverviewResponse sync(User actor,RevenueCatCustomer receipt) {
+        if(receipt.observedAt()==null && !receipt.purchases().stream().anyMatch(p -> p.transactionId().equals("undated")))
+            receipt=new RevenueCatCustomer(receipt.subscriptions(),receipt.purchases(),receipt.managementUrl(),receipt.originalAppUserId(),fixture.clock.instant.plusSeconds(35).plusMillis(++snapshotSequence));
         when(provider.getCustomer(actor.getBillingCustomerId())).thenReturn(receipt);
         return billing.sync(actor.getEmail());
     }
@@ -413,7 +417,7 @@ class BillingCreditIntegrityPersistenceTest {
         wallets.preparePurchase(user(),"eksper_analysis_5_business");
         wallets.purchase(user(),"eksper_analysis_5_business","addon",now(),false);
         event("refund","CANCELLATION","addon",user(),10,false,"eksper_analysis_5_business");
-        var stale=new RevenueCatCustomer(receipt.subscriptions(),List.of(new RevenueCatPurchase("eksper_analysis_5_business","addon",fixture.clock.instant,false,"play_store",true)),null,FIRST);
+        var stale=new RevenueCatCustomer(receipt.subscriptions(),List.of(new RevenueCatPurchase("eksper_analysis_5_business","addon",fixture.clock.instant,false,"play_store",true)),null,FIRST,fixture.clock.instant.plusSeconds(5));
         when(provider.getCustomer(SECOND)).thenReturn(stale);
         parallel(() -> billing.sync(other().getEmail()),
                 () -> event("reverse","REFUND_REVERSED","addon",user(),20,false,"eksper_analysis_5_business"));
@@ -536,7 +540,7 @@ class BillingCreditIntegrityPersistenceTest {
 
     @Configuration @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses=UserRepository.class)
-    @Import({BillingService.class,CreditWalletService.class,SubscriptionService.class,BusinessBillingPolicy.class})
+    @Import({BillingService.class,CreditWalletService.class,SubscriptionService.class,BusinessBillingPolicy.class,BillingReconciliationStore.class})
     static class Config {
         @Bean static PropertySourcesPlaceholderConfigurer placeholders() { return new PropertySourcesPlaceholderConfigurer(); }
         @Bean JdbcTemplate jdbcTemplate(DataSource source) { return new JdbcTemplate(source); }

@@ -37,7 +37,7 @@ class CreditWalletPersistenceTest {
     <T> T inTx(Supplier<T> action) {return tx.execute(status -> action.get());}
     void run(Runnable action) {tx.executeWithoutResult(status -> action.run());}
     LocalDateTime now(){return LocalDateTime.now(clock);}
-    @BeforeAll void schema() throws Exception { schema(20); }
+    @BeforeAll void schema() throws Exception { schema(21); }
     void schema(int lastVersion) throws Exception {
         String url=System.getProperty("credit.test.jdbc-url");
         var ds=new DriverManagerDataSource(url,System.getProperty("credit.test.username","credit_test"),"");
@@ -561,6 +561,7 @@ class CreditWalletPersistenceTest {
         var users=mock(com.gorkem.vehicle_inspector.repository.UserRepository.class);
         when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
         when(users.findByEmailForUpdate(user.getEmail())).thenReturn(Optional.of(user));
+        when(users.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
         when(users.findByBillingCustomerId(user.getBillingCustomerId())).thenReturn(Optional.of(user));
         when(users.findByBillingCustomerIdForUpdate(user.getBillingCustomerId())).thenReturn(Optional.of(user));
         var subscriptions=mock(com.gorkem.vehicle_inspector.repository.BillingSubscriptionRepository.class);
@@ -581,27 +582,32 @@ class CreditWalletPersistenceTest {
         when(plans.getEffectivePlan(user)).thenReturn(com.gorkem.vehicle_inspector.entity.SubscriptionPlan.FREE);
         var http=mock(org.springframework.web.client.RestTemplate.class);
         var response=new tools.jackson.databind.ObjectMapper().readTree("""
-                {"subscriber":{"non_subscriptions":{"eksper_analysis_5":[
+                {"request_date":"2026-11-29T10:00:00Z","subscriber":{"non_subscriptions":{"eksper_analysis_5":[
                 {"id":"internal-rc-id","store_transaction_id":"recovered-order","is_sandbox":true,
                 "store":"play_store","purchase_date":"2026-10-19T10:00:00Z"}]}}}
                 """);
         when(http.exchange(anyString(),eq(org.springframework.http.HttpMethod.GET),any(org.springframework.http.HttpEntity.class),
                 eq(tools.jackson.databind.JsonNode.class),eq(user.getBillingCustomerId())))
-                .thenReturn(org.springframework.http.ResponseEntity.ok(response));
+                .thenAnswer(i -> org.springframework.http.ResponseEntity.ok(new tools.jackson.databind.ObjectMapper().readTree(
+                        response.toString().replace("2026-11-29T10:00:00Z",clock.instant.toString()))));
         var billing=new com.gorkem.vehicle_inspector.service.BillingService(users,subscriptions,events,plans,
                 new com.gorkem.vehicle_inspector.client.RevenueCatClient(http,"https://api.revenuecat.com/v1","server-secret"),
                 new com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier("webhook-secret","",clock),
                 new com.fasterxml.jackson.databind.ObjectMapper(),clock);
         ReflectionTestUtils.setField(billing,"creditWallets",service);
+        BillingTestSupport.persistence(billing,tx.getTransactionManager(),jdbc);
+        var purchaseStates=mock(com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient.class);
+        when(purchaseStates.currentState(any())).thenReturn(com.gorkem.vehicle_inspector.client.RevenueCatPurchaseStateClient.State.OWNED);
+        ReflectionTestUtils.setField(billing,"purchaseStates",purchaseStates);
         run(() -> service.preparePurchase(user,"eksper_analysis_5"));
         // Before authorization the provider purchase is real, but no credit is delivered.
-        run(() -> billing.sync(user.getEmail()));assertEquals(0,balance(user,"ANALYSIS"));
+        billing.sync(user.getEmail());assertEquals(0,balance(user,"ANALYSIS"));
         ReflectionTestUtils.setField(billing,"sandboxPolicy",
                 new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
         // A long-delayed sync uses the verified purchase time, not today's date or a new intent.
         clock.instant=clock.instant.plus(Duration.ofDays(40));
-        run(() -> billing.sync(user.getEmail()));
-        run(() -> billing.sync(user.getEmail()));
+        billing.sync(user.getEmail());
+        billing.sync(user.getEmail());
         assertEquals(5,balance(user,"ANALYSIS"));assertTrue(service.purchaseConfirmed(user,"recovered-order"));
         String webhook="""
                 {"event":{"id":"recovered-event","environment":"SANDBOX","type":"NON_RENEWING_PURCHASE",
@@ -609,9 +615,9 @@ class CreditWalletPersistenceTest {
                 "purchased_at_ms":1792404000000}}
                 """.formatted(user.getBillingCustomerId());
         assertThrows(com.gorkem.vehicle_inspector.exception.InvalidBillingWebhookException.class,
-                () -> run(() -> billing.processRevenueCatWebhook("forged",null,webhook)));
-        run(() -> billing.processRevenueCatWebhook("webhook-secret",null,webhook));
-        run(() -> billing.processRevenueCatWebhook("webhook-secret",null,webhook));
+                () -> billing.processRevenueCatWebhook("forged",null,webhook));
+        billing.processRevenueCatWebhook("webhook-secret",null,webhook);
+        billing.processRevenueCatWebhook("webhook-secret",null,webhook);
         assertEquals(5,balance(user,"ANALYSIS"));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE event_key='purchase:SANDBOX:recovered-order'",Integer.class));
         assertEquals("SANDBOX",jdbc.queryForObject("SELECT environment FROM billing_webhook_events WHERE provider_event_id='recovered-event'",String.class));

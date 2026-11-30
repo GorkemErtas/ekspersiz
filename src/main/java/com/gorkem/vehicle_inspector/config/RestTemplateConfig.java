@@ -12,6 +12,7 @@ import java.time.Duration;
 public class RestTemplateConfig {
 
     @Bean
+    @org.springframework.context.annotation.Primary
     public RestTemplate restTemplate(
             @Value(
                     "${application.http.connect-timeout-seconds:5}"

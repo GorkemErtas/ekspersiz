@@ -15,7 +15,7 @@ public class RevenueCatPurchaseStateClient {
     public enum State { OWNED, REFUNDED }
     private final RestTemplate http;
     private final String baseUrl, projectId, key;
-    public RevenueCatPurchaseStateClient(RestTemplate http,
+    public RevenueCatPurchaseStateClient(@org.springframework.beans.factory.annotation.Qualifier("revenueCatRestTemplate") RestTemplate http,
             @Value("${application.billing.revenuecat.v2-base-url:https://api.revenuecat.com/v2}") String baseUrl,
             @Value("${application.billing.revenuecat.project-id:}") String projectId,
             @Value("${application.billing.revenuecat.v2-secret-api-key:}") String key) {

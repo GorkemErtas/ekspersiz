@@ -88,6 +88,12 @@ class InspectionPersistenceTest {
         app = new AnnotationConfigApplicationContext(PersistenceConfig.class);
         tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
         jdbc = new JdbcTemplate(app.getBean(DataSource.class));
+        // Hibernate creates entities only; this legacy suite needs the real V21 operational SQL too.
+        jdbc.execute("DROP TABLE IF EXISTS billing_reconciliation,billing_provider_rate_limit,credit_purchases CASCADE");
+        jdbc.execute("DROP FUNCTION IF EXISTS billing_subscription_reconciliation_signal() CASCADE");
+        jdbc.execute("CREATE TABLE credit_purchases(transaction_id TEXT,product_id TEXT,customer_id TEXT,account_id TEXT,quantity INTEGER,environment TEXT,refunded BOOLEAN)");
+        try { jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration/V21__billing_reconciliation.sql"))); }
+        catch(java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
         inspections = app.getBean(DamageInspectionRepository.class);
         vehicles = app.getBean(VehicleRepository.class);
         users = app.getBean(UserRepository.class);
@@ -194,6 +200,7 @@ class InspectionPersistenceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"businessBilling",policy);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"sandboxPolicy",testers);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"billingJdbc",jdbc);
+        BillingTestSupport.persistence(billing,app.getBean(PlatformTransactionManager.class),jdbc);
         var business = new BusinessAccountService(businesses,members,users,plans);
         org.springframework.test.util.ReflectionTestUtils.setField(business,"businessBilling",policy);
         return new BillingFixture(billing,business,provider);
@@ -203,13 +210,13 @@ class InspectionPersistenceTest {
         return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(
                 new com.gorkem.vehicle_inspector.client.RevenueCatSubscription("eksper_business_monthly:monthly",
                         CLOCK.instant(),CLOCK.instant().plusSeconds(3600),null,true,false,false,sandbox,"play_store")),
-                List.of(),null,personal.getBillingCustomerId());
+                List.of(),null,personal.getBillingCustomerId(),CLOCK.instant().plusSeconds(5));
     }
 
     @Test void verifiedSandboxSyncAndConcurrentCompanyConsentCreateOnlyOneIsolatedCompany() throws Exception {
         var fixture = billingFixture(true);
         when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(businessReceipt(true));
-        var status = tx.execute(s -> fixture.billing().sync(personal.getEmail())).status();
+        var status = fixture.billing().sync(personal.getEmail()).status();
         assertEquals(SubscriptionPlan.BUSINESS,status.currentPlan());
         assertTrue(status.sandbox());
         assertTrue(members.findByUserId(personal.getId()).isEmpty());
@@ -229,24 +236,25 @@ class InspectionPersistenceTest {
         } finally { pool.shutdownNow(); }
     }
 
-    @Test void concurrentSyncCannotResurrectAnOlderReceiptAfterExpiry() throws Exception {
+    @Test void concurrentSyncReturnsPendingAndLaterRefreshCanApplyExpiry() throws Exception {
         var fixture = billingFixture(false);
         var firstProvider = new CountDownLatch(1); var releaseProvider = new CountDownLatch(1);
         var secondStarted = new CountDownLatch(1); var calls = new java.util.concurrent.atomic.AtomicInteger();
         when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenAnswer(i -> {
             if(calls.incrementAndGet()==1) { firstProvider.countDown(); assertTrue(releaseProvider.await(5,TimeUnit.SECONDS)); return businessReceipt(false); }
-            return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),List.of(),null);
+            return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),List.of(),null,null,CLOCK.instant().plusSeconds(10));
         });
         var pool=Executors.newFixedThreadPool(2);
         try {
-            var first=pool.submit(() -> tx.execute(s -> fixture.billing().sync(personal.getEmail())));
+            var first=pool.submit(() -> fixture.billing().sync(personal.getEmail()));
             assertTrue(firstProvider.await(5,TimeUnit.SECONDS));
-            var second=pool.submit(() -> { secondStarted.countDown(); return tx.execute(s -> fixture.billing().sync(personal.getEmail())); });
+            var second=pool.submit(() -> { secondStarted.countDown(); return fixture.billing().sync(personal.getEmail()); });
             assertTrue(secondStarted.await(5,TimeUnit.SECONDS));
-            assertThrows(TimeoutException.class,() -> second.get(200,TimeUnit.MILLISECONDS));
+            assertEquals("BILLING_SYNC_PENDING",second.get(2,TimeUnit.SECONDS).status().verificationStatus());
             assertEquals(1,calls.get());
             releaseProvider.countDown();
-            first.get(10,TimeUnit.SECONDS); second.get(10,TimeUnit.SECONDS);
+            first.get(10,TimeUnit.SECONDS);
+            fixture.billing().sync(personal.getEmail());
             assertEquals(SubscriptionPlan.FREE,users.findById(personal.getId()).orElseThrow().getSubscriptionPlan());
         } finally { releaseProvider.countDown(); pool.shutdownNow(); }
     }
@@ -261,7 +269,7 @@ class InspectionPersistenceTest {
         try {
             List<Future<?>> jobs=new java.util.ArrayList<>();
             for(int i=0;i<2;i++) jobs.add(pool.submit(() -> { gate.await();
-                tx.executeWithoutResult(s -> fixture.billing().processRevenueCatWebhook("verified-hook",null,event)); return null;
+                fixture.billing().processRevenueCatWebhook("verified-hook",null,event); return null;
             }));
             gate.countDown(); for(var job:jobs) job.get(10,TimeUnit.SECONDS);
             verify(fixture.provider(),times(1)).getCustomer(personal.getBillingCustomerId());
