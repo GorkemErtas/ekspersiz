@@ -34,13 +34,12 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "intent": "MAINTENANCE",
             "use_rag": False,
             "knowledge_source": "PUBLIC_WEB",
+            "standalone_query": "Motor neden hararet yapar?",
             "tool_name": None,
             "reason": "vehicle maintenance",
             "vehicle_year": None,
             "vehicle_make": None,
             "vehicle_model": None,
-            "vehicle_trim": None,
-            "vehicle_market": None,
             "clarification_needed": False,
             "clarification_message": None,
         })
@@ -69,8 +68,6 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "vehicle_year": None,
             "vehicle_make": None,
             "vehicle_model": None,
-            "vehicle_trim": None,
-            "vehicle_market": None,
             "clarification_needed": False,
             "clarification_message": None,
         })
@@ -88,6 +85,7 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "intent": "VEHICLE_GENERAL",
             "use_rag": "false",
             "knowledge_source": "PUBLIC_WEB",
+            "standalone_query": "Motor neden hararet yapar?",
             "tool_name": None,
             "reason": "invalid shape",
         })
@@ -103,13 +101,12 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "intent": "MAINTENANCE",
             "use_rag": False,
             "knowledge_source": "PUBLIC_WEB",
+            "standalone_query": "Motor neden hararet yapar?",
             "tool_name": None,
             "reason": "specific pressure needs vehicle context",
             "vehicle_year": None,
             "vehicle_make": None,
             "vehicle_model": None,
-            "vehicle_trim": None,
-            "vehicle_market": None,
             "clarification_needed": True,
             "clarification_message": "Araç marka, model ve model yılını paylaşır mısınız?",
         })
@@ -132,8 +129,6 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "vehicle_year": None,
             "vehicle_make": None,
             "vehicle_model": None,
-            "vehicle_trim": None,
-            "vehicle_market": None,
             "clarification_needed": False,
             "clarification_message": None,
         })
@@ -155,8 +150,6 @@ class SemanticDomainClassifierTest(unittest.TestCase):
             "vehicle_year": None,
             "vehicle_make": None,
             "vehicle_model": None,
-            "vehicle_trim": None,
-            "vehicle_market": None,
             "clarification_needed": False,
             "clarification_message": None,
         })
@@ -180,7 +173,8 @@ class SemanticDomainClassifierTest(unittest.TestCase):
         urlopen.return_value = _Response({
             "automotive_relevance": 0.99, "assistant_capability": 0.9,
             "intent": "DAMAGE_HISTORY", "use_rag": False,
-            "knowledge_source": "PUBLIC_WEB", "tool_name": "getDamageHistory",
+            "knowledge_source": "PUBLIC_WEB",
+            "standalone_query": "Motor neden hararet yapar?", "tool_name": "getDamageHistory",
             "reason": "inconsistent route",
             "clarification_needed": False,
         })

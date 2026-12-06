@@ -12,7 +12,6 @@ from app.assistant.embeddings import LocalMultilingualEmbedder
 from app.assistant.vector_store import PgVectorKnowledgeStore
 from app.assistant.retriever import SemanticRetriever
 from app.assistant.settings import AssistantSettings
-from app.assistant.spec_evidence import VehicleSpecIdentity, validate_vehicle_spec_evidence
 
 
 logger = logging.getLogger(__name__)
@@ -120,35 +119,17 @@ def plan_assistant_turn(request: AssistantPlanRequest) -> AssistantPlanResponse:
             )
 
     if decision.in_scope and decision.use_rag and not clarification_needed:
-        retrieval_query = (
-            request.question + "\n" + conversation_context
-            if conversation_context else request.question
-        )
-        chunks = get_assistant_retriever().retrieve(retrieval_query)
+        retriever = get_assistant_retriever()
+        chunks = retriever.retrieve(decision.standalone_query or request.question)
         context = [RetrievedContext(title=x.title, category=x.category, content=x.content, similarity=x.similarity, source_name=x.source_name, source_url=x.source_url) for x in chunks]
         evidence_score = max((x.similarity for x in chunks), default=0.0)
-        settings = AssistantSettings.from_env()
-        threshold = settings.evidence_min_similarity
-        evidence_sufficient = evidence_score >= threshold
-        if decision.intent.value == "VEHICLE_SPEC":
-            spec_result = validate_vehicle_spec_evidence(
-                VehicleSpecIdentity(
-                    year=decision.vehicle_year,
-                    make=decision.vehicle_make,
-                    model=decision.vehicle_model,
-                    trim=decision.vehicle_trim,
-                    market=decision.vehicle_market,
-                ),
-                chunks,
-                settings.vehicle_spec_min_similarity,
-            )
-            evidence_score = spec_result.score
-            evidence_sufficient = spec_result.sufficient
+        evidence_sufficient = evidence_score >= retriever.settings.evidence_min_similarity
     return AssistantPlanResponse(
         intent=decision.intent.value,
         in_scope=decision.in_scope,
         use_rag=decision.use_rag,
         knowledge_source=decision.knowledge_source,
+        public_query=decision.standalone_query if decision.knowledge_source == "PUBLIC_WEB" else None,
         tool_name=decision.tool_name,
         reason=decision.reason,
         automotive_relevance=decision.automotive_relevance,

@@ -26,7 +26,8 @@ class AssistantPlanResponse(BaseModel):
     intent: str
     in_scope: bool
     use_rag: bool
-    knowledge_source: str = "PUBLIC_WEB"
+    knowledge_source: str
+    public_query: str | None = Field(default=None, max_length=2000)
     tool_name: str | None = None
     reason: str
     automotive_relevance: float = 0.0
