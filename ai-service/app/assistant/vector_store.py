@@ -47,7 +47,7 @@ class PgVectorKnowledgeStore:
             vector_enabled = bool(cursor.fetchone()[0])
             cursor.execute(
                 """SELECT COUNT(*) FROM ai_knowledge_documents
-                   WHERE lifecycle_status = 'ACTIVE'
+                   WHERE lifecycle_status = 'ACTIVE' AND category = 'APP_HELP'
                      AND (valid_from IS NULL OR valid_from <= CURRENT_DATE)
                      AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)"""
             )
@@ -55,7 +55,7 @@ class PgVectorKnowledgeStore:
             cursor.execute(
                 """SELECT COUNT(*) FROM ai_knowledge_chunks c
                    JOIN ai_knowledge_documents d ON d.id = c.document_id
-                   WHERE d.lifecycle_status = 'ACTIVE'
+                   WHERE d.lifecycle_status = 'ACTIVE' AND d.category = 'APP_HELP'
                      AND (d.valid_from IS NULL OR d.valid_from <= CURRENT_DATE)
                      AND (d.valid_until IS NULL OR d.valid_until >= CURRENT_DATE)"""
             )
@@ -111,12 +111,7 @@ class PgVectorKnowledgeStore:
 
     def find_version(self, slug: str, source_version: str) -> StoredDocument | None:
         with self._connection() as connection, connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT id, content_hash, source_version FROM ai_knowledge_documents WHERE slug = %s AND source_version = %s LIMIT 1",
-                (slug, source_version),
-            )
-            row = cursor.fetchone()
-            return StoredDocument(row[0], row[1], row[2]) if row else None
+            return self._find_version_with_cursor(cursor, slug, source_version)
 
     @staticmethod
     def _lock_slug(cursor, slug: str) -> None:
@@ -189,6 +184,8 @@ class PgVectorKnowledgeStore:
                         market: str | None = None,
                         valid_from: date | None = None,
                         valid_until: date | None = None) -> int:
+        if category != "APP_HELP":
+            raise ValueError("Only APP_HELP sources may be published")
         if len(chunks) != len(embeddings):
             raise ValueError("chunks and embeddings must have the same length")
         if not chunks:
@@ -223,7 +220,7 @@ class PgVectorKnowledgeStore:
                    d.market, d.authority, d.source_version, d.source_name, d.source_url, c.metadata
             FROM ai_knowledge_chunks c
             JOIN ai_knowledge_documents d ON d.id = c.document_id
-            WHERE d.lifecycle_status = 'ACTIVE'
+            WHERE d.lifecycle_status = 'ACTIVE' AND d.category = 'APP_HELP'
               AND (d.valid_from IS NULL OR d.valid_from <= CURRENT_DATE)
               AND (d.valid_until IS NULL OR d.valid_until >= CURRENT_DATE)
               AND 1 - (c.embedding <=> %s::vector) >= %s

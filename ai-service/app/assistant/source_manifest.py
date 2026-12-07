@@ -8,7 +8,6 @@ from .ingestion import KnowledgeSource
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,79}$")
 _ALLOWED_AUTHORITIES = {"OFFICIAL", "VERIFIED", "CURATED"}
-_ALLOWED_CATEGORIES = {"VEHICLE_GENERAL", "INSPECTION", "MAINTENANCE", "DRIVING_USAGE", "SAFETY", "VEHICLE_SPEC", "APP_HELP"}
 _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(?:-[A-Z]{2})?$")
 _MARKET_RE = re.compile(r"^[A-Z]{2,3}$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -66,22 +65,6 @@ class KnowledgeManifest:
             if authority not in _ALLOWED_AUTHORITIES:
                 raise ValueError(f"invalid knowledge authority: {authority}")
 
-            vehicle_years = tuple(rule.get("vehicle_years", ()))
-            vehicle_makes = tuple(rule.get("vehicle_makes", ()))
-            vehicle_models = tuple(rule.get("vehicle_models", ()))
-            vehicle_trims = tuple(rule.get("vehicle_trims", ()))
-            applies_all_trims = rule.get("applies_all_trims", False)
-            if not isinstance(applies_all_trims, bool):
-                raise ValueError("applies_all_trims must be a boolean")
-            if any(not isinstance(year, int) or year < 1886 or year > 2100 for year in vehicle_years):
-                raise ValueError("vehicle_years must contain valid integer years")
-            if any(not isinstance(value, str) or not value.strip() for value in (*vehicle_makes, *vehicle_models, *vehicle_trims)):
-                raise ValueError("vehicle_makes, vehicle_models and vehicle_trims must contain non-empty strings")
-            if category == "VEHICLE_SPEC" and authority not in {"OFFICIAL", "VERIFIED"}:
-                raise ValueError("VEHICLE_SPEC sources require OFFICIAL or VERIFIED authority")
-            if category == "VEHICLE_SPEC" and (not vehicle_years or not vehicle_makes or not vehicle_models):
-                raise ValueError("VEHICLE_SPEC sources require vehicle_years, vehicle_makes and vehicle_models")
-
             valid_from = _date(rule.get("valid_from"))
             valid_until = _date(rule.get("valid_until"))
             if valid_from and valid_until and valid_until < valid_from:
@@ -118,10 +101,5 @@ class KnowledgeManifest:
                     market=market,
                     valid_from=valid_from,
                     valid_until=valid_until,
-                    vehicle_years=vehicle_years,
-                    vehicle_makes=vehicle_makes,
-                    vehicle_models=vehicle_models,
-                    vehicle_trims=vehicle_trims,
-                    applies_all_trims=applies_all_trims,
                 ))
         return cls(resolved)

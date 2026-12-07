@@ -38,6 +38,7 @@ class HybridSemanticChunkerTest(unittest.TestCase):
         chunks = HybridSemanticChunker(
             embedder, target_tokens=100, min_tokens=50, max_tokens=150
         ).chunk(doc)
+        embedder.embed_passages.assert_not_called()
         self.assertEqual(["ABS", "Airbag"], [c.heading for c in chunks])
 
 

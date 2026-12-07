@@ -7,10 +7,19 @@ from app.assistant.ingestion import KnowledgeIngestionService, KnowledgeSource
 
 
 class KnowledgeIngestionServiceTest(unittest.TestCase):
+    def test_direct_ingestion_rejects_private_and_general_sources_before_parsing(self):
+        store, embedder, chunker = Mock(), Mock(), Mock()
+        for category in ("USER_DATA", "VEHICLE_SPEC", "MAINTENANCE"):
+            with self.assertRaisesRegex(ValueError, "Only APP_HELP"):
+                KnowledgeIngestionService(store, embedder, chunker).ingest(
+                    KnowledgeSource(Path("unauthorized.md"), category, "example", "v1"))
+        embedder.embed_passages.assert_not_called()
+        store.publish_version.assert_not_called()
+
     def test_unchanged_document_skips_chunking_and_embeddings(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "lastik.md"
-            path.write_text("# Lastik\n\nBasıncı üretici değerine göre kontrol edin.", encoding="utf-8")
+            path = Path(directory) / "yardim.md"
+            path.write_text("# Yardım\n\nBasıncı üretici değerine göre kontrol edin.", encoding="utf-8")
             import hashlib
             digest = hashlib.sha256(path.read_text(encoding="utf-8").strip().encode()).hexdigest()
 
@@ -19,7 +28,7 @@ class KnowledgeIngestionServiceTest(unittest.TestCase):
             service = KnowledgeIngestionService(store, embedder, chunker)
 
             result = service.ingest(KnowledgeSource(
-                path, "MAINTENANCE", "EksperSiz", "2026-10"
+                path, "APP_HELP", "EksperSiz", "2026-10"
             ))
 
             self.assertEqual("UNCHANGED", result.status)
@@ -29,8 +38,8 @@ class KnowledgeIngestionServiceTest(unittest.TestCase):
 
     def test_changed_document_is_reembedded_and_published(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "lastik.md"
-            path.write_text("# Lastik\n\nYeni içerik.", encoding="utf-8")
+            path = Path(directory) / "yardim.md"
+            path.write_text("# Yardım\n\nYeni içerik.", encoding="utf-8")
 
             store, embedder, chunker = Mock(), Mock(), Mock()
             store.find_active_document.return_value = Mock(content_hash="old")
@@ -40,7 +49,7 @@ class KnowledgeIngestionServiceTest(unittest.TestCase):
             service = KnowledgeIngestionService(store, embedder, chunker)
 
             result = service.ingest(KnowledgeSource(
-                path, "MAINTENANCE", "EksperSiz", "2026-11"
+                path, "APP_HELP", "EksperSiz", "2026-11"
             ))
 
             self.assertEqual("UPDATED", result.status)

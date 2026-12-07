@@ -1,27 +1,26 @@
 import unittest
+from pathlib import Path
+from unittest.mock import Mock
 
-from app.assistant.chunking import HeadingAwareChunker
+from app.assistant.chunking import HybridSemanticChunker
 from app.assistant.schemas import KnowledgeDocument
+from app.assistant.source_manifest import KnowledgeManifest
 
 
 class KnowledgeCorpusTest(unittest.TestCase):
-    def test_curated_documents_produce_non_empty_chunks(self):
-        samples = {
-            "inspection": "# Muayene Öncesi\nFarları, lastikleri ve güvenlik ekipmanlarını kontrol edin.",
-            "maintenance": "# Lastik Bakımı\nBasıncı üretici bilgisinden doğrulayın.",
-            "safety": "# Uyarı Lambaları\nKritik uyarılarda güvenliği önceliklendirin.",
-        }
-        chunker = HeadingAwareChunker()
-        for slug, content in samples.items():
-            chunks = chunker.chunk(KnowledgeDocument(slug, slug, slug.upper(), content))
-            self.assertGreater(len(chunks), 0)
-            self.assertTrue(chunks[0].content.strip())
-
-    def test_private_user_data_is_not_part_of_curated_corpus_contract(self):
-        forbidden_categories = {"USER_VEHICLE", "DAMAGE_HISTORY", "REMINDER"}
-        curated_categories = {"INSPECTION", "MAINTENANCE", "SAFETY", "APP_HELP"}
-        self.assertTrue(curated_categories.isdisjoint(forbidden_categories))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_only_application_help_is_indexed(self):
+        root = Path(__file__).resolve().parents[1] / "knowledge"
+        manifest = KnowledgeManifest.load(root, root / "sources.json", "test")
+        self.assertEqual({p.resolve() for p in (root / "app-help").glob("*.md")},
+                         {source.path.resolve() for source in manifest.sources})
+        self.assertTrue(manifest.sources)
+        embedder = Mock()
+        embedder.embed_passages.side_effect = lambda units: [[1.0]] * len(units)
+        chunker = HybridSemanticChunker(embedder)
+        for source in manifest.sources:
+            self.assertEqual("APP_HELP", source.category)
+            content = source.path.read_text(encoding="utf-8")
+            self.assertNotRegex(content.lower(), r"business|şirket hesabı|çalışma alanı")
+            chunks = chunker.chunk(KnowledgeDocument(source.slug, source.slug, source.category, content))
+            self.assertTrue(chunks)
+            self.assertTrue(all(c.content.strip() for c in chunks))

@@ -23,11 +23,6 @@ class KnowledgeSource:
     market: str | None = "TR"
     valid_from: date | None = None
     valid_until: date | None = None
-    vehicle_years: tuple[int, ...] = ()
-    vehicle_makes: tuple[str, ...] = ()
-    vehicle_models: tuple[str, ...] = ()
-    vehicle_trims: tuple[str, ...] = ()
-    applies_all_trims: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +43,8 @@ class KnowledgeIngestionService:
         self.parsers = parsers or DocumentParserRegistry()
 
     def ingest(self, source: KnowledgeSource) -> IngestionResult:
+        if source.category != "APP_HELP":
+            raise ValueError("Only APP_HELP sources may be embedded")
         parsed = self.parsers.parse(source.path)
         content = parsed.content.strip()
         if not content:
@@ -73,11 +70,6 @@ class KnowledgeIngestionService:
             source_name=source.source_name, source_url=source.source_url,
             source_version=source.source_version,
             metadata={
-                "vehicle_years": list(source.vehicle_years),
-                "vehicle_makes": list(source.vehicle_makes),
-                "vehicle_models": list(source.vehicle_models),
-                "vehicle_trims": list(source.vehicle_trims),
-                "applies_all_trims": source.applies_all_trims,
                 "market": source.market,
                 "authority": source.authority,
             },

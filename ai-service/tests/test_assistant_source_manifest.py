@@ -56,73 +56,21 @@ class AssistantSourceManifestTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 KnowledgeManifest.load(root, manifest, "2026-10")
 
-    def test_vehicle_spec_requires_identity_metadata(self):
+    def test_manifest_rejects_non_app_sources_regardless_of_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "spec.md").write_text("# Corolla", encoding="utf-8")
             manifest = root / "sources.json"
-            manifest.write_text(json.dumps({
-                "sources": [{
-                    "id": "corolla-spec-tr",
-                    "glob": "spec.md",
-                    "category": "VEHICLE_SPEC"
-                }]
-            }), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                KnowledgeManifest.load(root, manifest, "2026-10")
-
-    def test_rejects_public_automotive_knowledge_even_with_verified_metadata(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "spec.md").write_text("# Corolla", encoding="utf-8")
-            manifest = root / "sources.json"
-            manifest.write_text(json.dumps({"sources": [{
-                "id": "corolla-2020-dream-tr", "glob": "spec.md",
-                "category": "VEHICLE_SPEC", "authority": "OFFICIAL",
-                "vehicle_years": [2020], "vehicle_makes": ["Toyota"],
-                "vehicle_models": ["Corolla"]
-            }]}), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Only APP_HELP"):
-                KnowledgeManifest.load(root, manifest, "2026-10")
-
-    def test_vehicle_spec_rejects_curated_authority(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "spec.md").write_text("# Corolla", encoding="utf-8")
-            manifest = root / "sources.json"
-            manifest.write_text(json.dumps({
-                "sources": [{
-                    "id": "corolla-spec-tr",
-                    "glob": "spec.md",
-                    "category": "VEHICLE_SPEC",
-                    "authority": "CURATED",
-                    "vehicle_years": [2020],
-                    "vehicle_makes": ["Toyota"],
-                    "vehicle_models": ["Corolla"]
-                }]
-            }), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                KnowledgeManifest.load(root, manifest, "2026-10")
-
-    def test_applies_all_trims_must_be_boolean(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "spec.md").write_text("# Corolla", encoding="utf-8")
-            manifest = root / "sources.json"
-            manifest.write_text(json.dumps({
-                "sources": [{
-                    "id": "corolla-spec-tr",
-                    "glob": "spec.md",
-                    "category": "VEHICLE_SPEC",
-                    "authority": "VERIFIED",
-                    "vehicle_years": [2020],
-                    "vehicle_makes": ["Toyota"],
-                    "vehicle_models": ["Corolla"],
-                    "applies_all_trims": "true"
-                }]
-            }), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                KnowledgeManifest.load(root, manifest, "2026-10")
+            for category in ("VEHICLE_SPEC", "SAFETY", "USER_VEHICLE", "DAMAGE_HISTORY"):
+                for authority in (None, "CURATED", "VERIFIED", "OFFICIAL"):
+                    with self.subTest(category=category, authority=authority):
+                        entry = {"id": "test", "glob": "spec.md", "category": category}
+                        if authority:
+                            entry.update(authority=authority, vehicle_years=[2020],
+                                         vehicle_makes=["Toyota"], vehicle_models=["Corolla"])
+                        manifest.write_text(json.dumps({"sources": [entry]}), encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "Only APP_HELP"):
+                            KnowledgeManifest.load(root, manifest, "2026-10")
 
     def test_explicit_source_id_must_match_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -132,7 +80,7 @@ class AssistantSourceManifestTest(unittest.TestCase):
                 "sources": [{
                     "id": "missing-source",
                     "glob": "missing.md",
-                    "category": "SAFETY"
+                    "category": "APP_HELP"
                 }]
             }), encoding="utf-8")
             with self.assertRaises(ValueError):
