@@ -6,10 +6,13 @@ EksperSiz, kullanıcıların araçlarını kaydetmelerine, araçlarıyla ilişki
 ## Araç yönetimi
 Kullanıcı uygulamada araç kaydı oluşturabilir ve kayıtlı araçlarını görüntüleyebilir. AI Asistan'da bir araç seçildiğinde seçili aracın marka, model ve model yılı bilgisi konuşmaya bağlam sağlar. Seçili araç kullanıcının yetkili hesabına ait olmalıdır.
 
-## Kişisel ve şirket çalışma alanları
-Şirket sahibi veya üyesi, ana uygulamanın üstündeki hesap değiştiricisinden Kişisel Hesap ve Şirket Hesabı arasında yeniden giriş yapmadan geçebilir. Şirket üyesi olmayan kullanıcıya gereksiz seçim gösterilmez. Kişisel araçlar, raporlar ve krediler şirkete taşınmaz; aktif alana ait kayıtlar ve bakiyeler görüntülenir. Asistan da seçili alanın yetkili araçlarını ve geçmişini kullanır.
+## Hesabım ve araçlarım
+Her kullanıcı yalnız kendi araçlarına, raporlarına, hatırlatıcılarına ve kredilerine erişir. AI Asistan'da kayıtlı araçlardan birini seçerek o aracın yaklaşan hatırlatıcılarını ve hasar geçmişini sorabilirsiniz.
 
-Krediler ve Paketler ekranı aktif çalışma alanını takip eder. Şirket üyeleri ortak kredileri kullanabilir; şirket adına satın alımı yalnız yetkili şirket sahibi yapar. Kişisel alanda herkes mevcut kurallarla kendi kredilerini alabilir. Diğer alanda bakiye bulunsa bile yetersiz kredide otomatik geçiş yapılmaz. Şirket üyeliği sona ererse kişisel alan ve kişisel satın alımlar korunur.
+## Uygulama kredileri nasıl çalışır?
+Profil → Krediler ve Paketler ekranında hasar analizi ve AI Asistan bakiyeleri ile araç kapasitesi ayrı gösterilir. Başarılı bir hasar analizi bir analiz kredisi, yanıtlanan bir asistan sorusu bir asistan kredisi kullanır. İşlem başında kredi ayrılır. Başarısız işlemlerde ayrılan kredi serbest bırakılır. Açıklama isteyen veya kapsam dışı asistan yanıtlarında kredi harcanmaz.
+
+Satın alınan kredi paketleri süresizdir. Mevcut Plus ve Pro aboneliklerinin dönem hakları, geçerli dönem içinde önce kullanılır. Ek araç slotları kalıcıdır. Satın alma henüz görünmüyorsa yeniden ödeme yapmadan önce Satın Almaları Geri Yükle seçeneğini kullanın.
 
 ## Araç hatırlatıcıları
 Kayıtlı araçlara ait yaklaşan hatırlatıcılar uygulamada görüntülenebilir. AI Asistan, hatırlatıcıları yalnızca yetkili backend aracı üzerinden okuyabilir. Hatırlatıcı tarihleri, kilometre değerleri ve kullanıcının gerçek kayıtları bu belgede tutulmaz.
