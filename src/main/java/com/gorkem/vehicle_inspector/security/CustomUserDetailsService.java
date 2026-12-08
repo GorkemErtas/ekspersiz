@@ -2,6 +2,7 @@ package com.gorkem.vehicle_inspector.security;
 
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
+import com.gorkem.vehicle_inspector.service.UserLookup;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -20,7 +21,7 @@ public class CustomUserDetailsService implements UserDetailsService {
     public UserDetails loadUserByUsername(String email)
             throws UsernameNotFoundException {
 
-        String normalizedEmail = email.trim().toLowerCase(java.util.Locale.ROOT);
+        String normalizedEmail = UserLookup.normalizeEmail(email);
 
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() ->

@@ -7,7 +7,6 @@ import com.gorkem.vehicle_inspector.entity.PendingRegistration;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.DuplicateResourceException;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
-import com.gorkem.vehicle_inspector.repository.BusinessInvitationRepository;
 import com.gorkem.vehicle_inspector.repository.PendingRegistrationRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -25,7 +24,6 @@ public class RegistrationService {
 
     private final UserRepository userRepository;
     private final PendingRegistrationRepository pendingRegistrationRepository;
-    private final BusinessInvitationRepository businessInvitationRepository;
     private final PasswordEncoder passwordEncoder;
     private final VerificationCodeService verificationCodeService;
     private final EmailService emailService;
@@ -34,7 +32,6 @@ public class RegistrationService {
     public RegistrationService(
             UserRepository userRepository,
             PendingRegistrationRepository pendingRegistrationRepository,
-            BusinessInvitationRepository businessInvitationRepository,
             PasswordEncoder passwordEncoder,
             VerificationCodeService verificationCodeService,
             EmailService emailService,
@@ -42,7 +39,6 @@ public class RegistrationService {
     ) {
         this.userRepository = userRepository;
         this.pendingRegistrationRepository = pendingRegistrationRepository;
-        this.businessInvitationRepository = businessInvitationRepository;
         this.passwordEncoder = passwordEncoder;
         this.verificationCodeService = verificationCodeService;
         this.emailService = emailService;
@@ -51,15 +47,13 @@ public class RegistrationService {
 
     @Transactional
     public void start(RegisterRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = UserLookup.normalizeEmail(request.getEmail());
 
         userRepository.findByEmail(email).ifPresent(existingUser -> {
             if (existingUser.isEmailVerified()) {
                 throw duplicateEmail(email);
             }
 
-            businessInvitationRepository.deleteByUserId(existingUser.getId());
-            businessInvitationRepository.flush();
             userRepository.delete(existingUser);
             userRepository.flush();
         });
@@ -99,7 +93,7 @@ public class RegistrationService {
 
     @Transactional
     public void verify(VerifyEmailRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = UserLookup.normalizeEmail(request.getEmail());
         Optional<PendingRegistration> pending =
                 pendingRegistrationRepository.findByEmailForUpdate(email);
 
@@ -141,7 +135,7 @@ public class RegistrationService {
 
     @Transactional
     public void resend(ResendVerificationRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = UserLookup.normalizeEmail(request.getEmail());
         Optional<PendingRegistration> pending =
                 pendingRegistrationRepository.findByEmailForUpdate(email);
 
@@ -241,9 +235,5 @@ public class RegistrationService {
         return new DuplicateResourceException(
                 "Bu e-posta adresi zaten kullanılıyor: " + email
         );
-    }
-
-    private String normalizeEmail(String email) {
-        return email.trim().toLowerCase();
     }
 }

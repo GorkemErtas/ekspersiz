@@ -44,7 +44,7 @@ public class PasswordResetService {
 
     @Transactional
     public void requestReset(ForgotPasswordRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = UserLookup.normalizeEmail(request.getEmail());
 
         Optional<User> optionalUser =
                 userRepository.findByEmailForUpdate(email);
@@ -80,7 +80,7 @@ public class PasswordResetService {
 
     @Transactional
     public void resetPassword(ResetPasswordRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = UserLookup.normalizeEmail(request.getEmail());
 
         // Serializes issuance and consumption, so the same code cannot reset
         // credentials twice when requests arrive concurrently.
@@ -170,9 +170,5 @@ public class PasswordResetService {
         );
 
         emailService.send(user.getEmail(), subject, content);
-    }
-
-    private String normalizeEmail(String email) {
-        return email.trim().toLowerCase(java.util.Locale.ROOT);
     }
 }

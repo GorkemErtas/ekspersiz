@@ -6,7 +6,6 @@ import com.gorkem.vehicle_inspector.dto.request.RegisterRequest;
 import com.gorkem.vehicle_inspector.dto.request.ResendVerificationRequest;
 import com.gorkem.vehicle_inspector.dto.request.VerifyEmailRequest;
 import com.gorkem.vehicle_inspector.dto.response.AuthResponse;
-import com.gorkem.vehicle_inspector.dto.response.BusinessAccountResponse;
 import com.gorkem.vehicle_inspector.dto.response.UserResponse;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
@@ -29,7 +28,6 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final RegistrationService registrationService;
-    private final BusinessContextService businessContextService;
     private final SubscriptionService subscriptionService;
     private final GoogleAuthService googleAuthService;
 
@@ -39,7 +37,6 @@ public class AuthService {
             AuthenticationManager authenticationManager,
             JwtService jwtService,
             RegistrationService registrationService,
-            BusinessContextService businessContextService,
             SubscriptionService subscriptionService,
             GoogleAuthService googleAuthService
     ) {
@@ -48,7 +45,6 @@ public class AuthService {
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
         this.registrationService = registrationService;
-        this.businessContextService = businessContextService;
         this.subscriptionService = subscriptionService;
         this.googleAuthService = googleAuthService;
     }
@@ -58,7 +54,7 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
-        String normalizedEmail = normalizeEmail(request.getEmail());
+        String normalizedEmail = UserLookup.normalizeEmail(request.getEmail());
 
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
@@ -89,8 +85,7 @@ public class AuthService {
                 user.getId(),
                 user.getFullName(),
                 user.getEmail(),
-                subscriptionService.getEffectivePlan(user),
-                getBusinessAccount(user)
+                subscriptionService.getEffectivePlan(user)
         );
     }
 
@@ -100,7 +95,7 @@ public class AuthService {
                 googleAuthService.verifyIdToken(request.getIdToken());
 
         String normalizedEmail =
-                normalizeEmail(payload.getEmail());
+                UserLookup.normalizeEmail(payload.getEmail());
 
         User user = userRepository.findByEmailForUpdate(normalizedEmail)
                 .orElseGet(() -> {
@@ -141,8 +136,7 @@ public class AuthService {
                 user.getId(),
                 user.getFullName(),
                 user.getEmail(),
-                subscriptionService.getEffectivePlan(user),
-                getBusinessAccount(user)
+                subscriptionService.getEffectivePlan(user)
         );
     }
 
@@ -161,7 +155,7 @@ public class AuthService {
             String email,
             ChangePasswordRequest request
     ) {
-        String normalizedEmail = normalizeEmail(email);
+        String normalizedEmail = UserLookup.normalizeEmail(email);
 
         User user = userRepository.findByEmailForUpdate(normalizedEmail)
                 .orElseThrow(() ->
@@ -205,7 +199,7 @@ public class AuthService {
     }
 
     public UserResponse getCurrentUser(String email) {
-        String normalizedEmail = normalizeEmail(email);
+        String normalizedEmail = UserLookup.normalizeEmail(email);
 
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() ->
@@ -216,24 +210,7 @@ public class AuthService {
 
         return UserMapper.toResponse(
                 user,
-                subscriptionService.getEffectivePlan(user),
-                getBusinessAccount(user)
+                subscriptionService.getEffectivePlan(user)
         );
-    }
-
-    private BusinessAccountResponse getBusinessAccount(User user) {
-        return businessContextService.findMembership(user)
-                .map(member -> new BusinessAccountResponse(
-                        member.getBusinessAccount().getId(),
-                        member.getBusinessAccount().getCompanyName(),
-                        member.getRole(),
-                        member.getBusinessAccount().isSandbox(),
-                        businessContextService.workspaceAccess(user, member)
-                ))
-                .orElse(null);
-    }
-
-    private String normalizeEmail(String email) {
-        return email.trim().toLowerCase(java.util.Locale.ROOT);
     }
 }

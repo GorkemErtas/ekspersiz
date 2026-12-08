@@ -3,15 +3,11 @@ package com.gorkem.vehicle_inspector;
 import com.gorkem.vehicle_inspector.dto.request.LoginRequest;
 import com.gorkem.vehicle_inspector.dto.response.AuthResponse;
 import com.gorkem.vehicle_inspector.dto.response.UserResponse;
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
-import com.gorkem.vehicle_inspector.entity.BusinessMember;
-import com.gorkem.vehicle_inspector.entity.BusinessRole;
 import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.security.JwtService;
 import com.gorkem.vehicle_inspector.service.AuthService;
-import com.gorkem.vehicle_inspector.service.BusinessContextService;
 import com.gorkem.vehicle_inspector.service.RegistrationService;
 import com.gorkem.vehicle_inspector.service.SubscriptionService;
 import com.gorkem.vehicle_inspector.service.GoogleAuthService;
@@ -48,8 +44,6 @@ class AuthServiceTest {
     @Mock
     private RegistrationService registrationService;
 
-    @Mock
-    private BusinessContextService businessContextService;
 
     @Mock
     private SubscriptionService subscriptionService;
@@ -67,7 +61,6 @@ class AuthServiceTest {
                 authenticationManager,
                 jwtService,
                 registrationService,
-                businessContextService,
                 subscriptionService,
                 googleAuthService
         );
@@ -79,41 +72,25 @@ class AuthServiceTest {
     }
 
     @Test
-    void currentUserShouldIncludeBusinessMembershipContext() {
+    void currentUserReturnsEffectivePlan() {
         User user = mockUser(7L, SubscriptionPlan.PLUS);
-        BusinessAccount businessAccount = org.mockito.Mockito.mock(BusinessAccount.class);
-        when(businessAccount.getId()).thenReturn(11L);
-        when(businessAccount.getCompanyName()).thenReturn("ABC Ekspertiz");
-        BusinessMember membership = new BusinessMember(
-                businessAccount,
-                user,
-                BusinessRole.MEMBER
-        );
 
         when(userRepository.findByEmail("member@example.com"))
                 .thenReturn(Optional.of(user));
-        when(businessContextService.findMembership(user))
-                .thenReturn(Optional.of(membership));
 
         UserResponse response = authService.getCurrentUser(" MEMBER@EXAMPLE.COM ");
 
-        assertNotNull(response.getBusinessAccount());
-        assertEquals(11L, response.getBusinessAccount().id());
-        assertEquals("ABC Ekspertiz", response.getBusinessAccount().companyName());
-        assertEquals(BusinessRole.MEMBER, response.getBusinessAccount().role());
         assertEquals(SubscriptionPlan.PLUS, response.getSubscriptionPlan());
     }
 
     @Test
-    void loginShouldReturnNullBusinessContextForPersonalUser() {
+    void loginReturnsTokenAndIndividualPlan() {
         User user = mockUser(3L, SubscriptionPlan.FREE);
         when(user.isEmailVerified()).thenReturn(true);
         when(userRepository.findByEmail("personal@example.com"))
                 .thenReturn(Optional.of(user));
         when(jwtService.generateToken(user)).thenReturn("token");
         when(jwtService.getExpiration()).thenReturn(86_400_000L);
-        when(businessContextService.findMembership(user))
-                .thenReturn(Optional.empty());
 
         LoginRequest request = new LoginRequest();
         request.setEmail(" PERSONAL@EXAMPLE.COM ");
@@ -122,7 +99,7 @@ class AuthServiceTest {
         AuthResponse response = authService.login(request);
 
         assertEquals("token", response.getAccessToken());
-        assertNull(response.getBusinessAccount());
+        assertEquals(SubscriptionPlan.FREE, response.getSubscriptionPlan());
     }
 
     @Test
@@ -134,7 +111,6 @@ class AuthServiceTest {
         when(userRepository.findByEmailForUpdate(legacy.getEmail())).thenReturn(Optional.of(legacy));
         when(userRepository.save(legacy)).thenReturn(legacy);
         when(passwordEncoder.encode(any())).thenReturn("random-unusable-password-hash");
-        when(businessContextService.findMembership(legacy)).thenReturn(Optional.empty());
         var request = new com.gorkem.vehicle_inspector.dto.request.GoogleLoginRequest();
         request.setIdToken("verified-token");
         authService.googleLogin(request);

@@ -5,7 +5,6 @@ import com.gorkem.vehicle_inspector.dto.request.VerifyEmailRequest;
 import com.gorkem.vehicle_inspector.entity.PendingRegistration;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.DuplicateResourceException;
-import com.gorkem.vehicle_inspector.repository.BusinessInvitationRepository;
 import com.gorkem.vehicle_inspector.repository.PendingRegistrationRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.EmailService;
@@ -44,8 +43,6 @@ class RegistrationServiceTest {
     @Mock
     private PendingRegistrationRepository pendingRegistrationRepository;
 
-    @Mock
-    private BusinessInvitationRepository businessInvitationRepository;
 
     @Mock
     private PasswordEncoder passwordEncoder;
@@ -63,7 +60,6 @@ class RegistrationServiceTest {
         service = new RegistrationService(
                 userRepository,
                 pendingRegistrationRepository,
-                businessInvitationRepository,
                 passwordEncoder,
                 verificationCodeService,
                 emailService,
@@ -177,7 +173,6 @@ class RegistrationServiceTest {
     void oldUnverifiedUserShouldBeReplacedByPendingRegistration() {
         User legacyUser = mock(User.class);
         when(legacyUser.isEmailVerified()).thenReturn(false);
-        when(legacyUser.getId()).thenReturn(9L);
         when(userRepository.findByEmail("legacy@example.com"))
                 .thenReturn(Optional.of(legacyUser));
         when(pendingRegistrationRepository.findByEmail("legacy@example.com"))
@@ -188,7 +183,6 @@ class RegistrationServiceTest {
 
         service.start(registerRequest("legacy@example.com"));
 
-        verify(businessInvitationRepository).deleteByUserId(9L);
         verify(userRepository).delete(legacyUser);
         verify(userRepository).flush();
         verify(pendingRegistrationRepository).save(any(PendingRegistration.class));
