@@ -16,13 +16,8 @@ public interface DamageInspectionRepository
         extends JpaRepository<DamageInspection, Long> {
 
     List<DamageInspection>
-    findAllByVehicleUserIdAndVehicleBusinessAccountIsNullOrderByCreatedAtDesc(
+    findAllByVehicleUserIdOrderByCreatedAtDesc(
             Long userId
-    );
-
-    List<DamageInspection>
-    findAllByVehicleBusinessAccountIdOrderByCreatedAtDesc(
-            Long businessAccountId
     );
 
     List<DamageInspection> findAllByVehicleIdOrderByCreatedAtDesc(Long vehicleId);
@@ -37,24 +32,11 @@ public interface DamageInspectionRepository
     @Query("""
         select i from DamageInspection i
         where i.vehicle.user.id = :userId
-          and i.vehicle.businessAccount is null
           and i.status <> :processingStatus
         order by i.createdAt desc, i.id desc
         """)
-    List<DamageInspection> findPersonalInspectionsForRetention(
+    List<DamageInspection> findInspectionsForRetention(
             @Param("userId") Long userId,
-            @Param("processingStatus") InspectionStatus processingStatus,
-            Pageable pageable
-    );
-
-    @Query("""
-        select i from DamageInspection i
-        where i.vehicle.businessAccount.id = :businessAccountId
-          and i.status <> :processingStatus
-        order by i.createdAt desc, i.id desc
-        """)
-    List<DamageInspection> findBusinessInspectionsForRetention(
-            @Param("businessAccountId") Long businessAccountId,
             @Param("processingStatus") InspectionStatus processingStatus,
             Pageable pageable
     );

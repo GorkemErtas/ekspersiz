@@ -17,14 +17,12 @@ import static org.mockito.Mockito.*;
 class InspectionAccessServiceIdorTest {
 
     private DamageInspectionRepository repository;
-    private BusinessContextService businessContext;
     private InspectionAccessService accessService;
 
     @BeforeEach
     void setUp() {
         repository = mock(DamageInspectionRepository.class);
-        businessContext = mock(BusinessContextService.class);
-        accessService = new InspectionAccessService(repository, businessContext);
+        accessService = new InspectionAccessService(repository);
     }
 
     @Test
@@ -38,7 +36,6 @@ class InspectionAccessServiceIdorTest {
         when(inspection.getId()).thenReturn(50L);
         when(inspection.getVehicle()).thenReturn(vehicle);
         when(vehicle.getUser()).thenReturn(owner);
-        when(businessContext.findWorkspaceMembership(requester)).thenReturn(Optional.empty());
         when(repository.findById(50L)).thenReturn(Optional.of(inspection));
 
         assertThrows(ResourceNotFoundException.class,
@@ -53,7 +50,6 @@ class InspectionAccessServiceIdorTest {
         when(owner.getId()).thenReturn(10L);
         when(inspection.getVehicle()).thenReturn(vehicle);
         when(vehicle.getUser()).thenReturn(owner);
-        when(businessContext.findWorkspaceMembership(owner)).thenReturn(Optional.empty());
         when(repository.findById(50L)).thenReturn(Optional.of(inspection));
 
         assertSame(inspection, accessService.requireInspection(50L, owner));
@@ -70,7 +66,6 @@ class InspectionAccessServiceIdorTest {
         when(inspection.getId()).thenReturn(50L);
         when(inspection.getVehicle()).thenReturn(vehicle);
         when(vehicle.getUser()).thenReturn(owner);
-        when(businessContext.findWorkspaceMembership(requester)).thenReturn(Optional.empty());
         when(repository.findByIdForUpdate(50L)).thenReturn(Optional.of(inspection));
 
         assertThrows(ResourceNotFoundException.class,

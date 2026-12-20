@@ -5,7 +5,6 @@ import com.gorkem.vehicle_inspector.client.AiAnalysisClient;
 import com.gorkem.vehicle_inspector.dto.llm.LlmInspectionReportResult;
 import com.gorkem.vehicle_inspector.dto.response.AiAnalysisResponse;
 import com.gorkem.vehicle_inspector.dto.response.ImageQualityResponse;
-import com.gorkem.vehicle_inspector.dto.response.RepairRecommendationResponse;
 import com.gorkem.vehicle_inspector.entity.*;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
 import com.gorkem.vehicle_inspector.exception.UnsuitableInspectionImageException;
@@ -17,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -45,9 +43,8 @@ class DamageInspectionServiceTest {
 
     @Mock private DamageInspectionRepository inspections;
     @Mock private VehicleRepository vehicles;
-    @Mock private BusinessAccountRepository businesses;
     @Mock private UserRepository users;
-    @Mock private BusinessContextService context;
+    @Mock private UserLookup context;
     @Mock private FileStorageService storage;
     @Mock private AiAnalysisClient ai;
     @Mock private GeminiInspectionReportService reports;
@@ -57,7 +54,6 @@ class DamageInspectionServiceTest {
     private DamageInspectionService service;
     private User creator;
     private User actor;
-    private BusinessAccount business;
     private Vehicle vehicle;
     private DamageInspection inspection;
 
@@ -65,9 +61,7 @@ class DamageInspectionServiceTest {
     void setUp() {
         creator = user(1L);
         actor = user(2L);
-        business = new BusinessAccount("Test Company");
-        ReflectionTestUtils.setField(business, "id", 10L);
-        vehicle = new Vehicle("35TEST01", "Test", "Car", 2022, 1000, business);
+        vehicle = new Vehicle("35TEST01", "Test", "Car", 2022, 1000, actor);
         ReflectionTestUtils.setField(vehicle, "id", 20L);
         inspection = new DamageInspection(vehicle, creator, InspectionStatus.PENDING);
         ReflectionTestUtils.setField(inspection, "id", 30L);
@@ -79,13 +73,9 @@ class DamageInspectionServiceTest {
         inspection.setReportStatus(ReportStatus.PENDING);
 
         lenient().when(context.requireUser(actor.getEmail())).thenReturn(actor);
-        lenient().when(context.findWorkspaceMembership(actor)).thenReturn(Optional.of(
-                new BusinessMember(business, actor, BusinessRole.MEMBER)));
-        lenient().when(context.requireBusinessAccount(actor)).thenReturn(business);
         lenient().when(inspections.findById(30L)).thenReturn(Optional.of(inspection));
         lenient().when(inspections.findByIdForUpdate(30L)).thenReturn(Optional.of(inspection));
         lenient().when(inspections.save(any())).thenAnswer(call -> call.getArgument(0));
-        lenient().when(businesses.findByIdForUpdate(10L)).thenReturn(Optional.of(business));
         lenient().when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
 
         lenient().when(users.findByIdForUpdate(actor.getId())).thenReturn(Optional.of(actor));
@@ -95,8 +85,8 @@ class DamageInspectionServiceTest {
         lenient().when(ai.validateImage(any(), anyString())).thenReturn(
                 new ImageQualityResponse(true, "SUITABLE", "Fotoğraf analiz için uygun."));
 
-        service = new DamageInspectionService(inspections, vehicles, context,
-                new InspectionAccessService(inspections, context), businesses, users, CLOCK,
+        service = new DamageInspectionService(inspections, new VehicleAccessService(vehicles), context,
+                new InspectionAccessService(inspections), users, CLOCK,
                 storage, ai, reports, transactions,
                 new SubscriptionService(
                         analysisUsageRepository,
@@ -125,35 +115,28 @@ class DamageInspectionServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({
-            "pilot@example.com, true", "ordinary@example.com, true",
-            "pilot@example.com, false", "ordinary@example.com, false"
-    })
-    void formerTestersAndRegularUsersUseTheSamePaidAnalysisFlow(String email, boolean company) {
+    @ValueSource(strings = {"pilot@example.com", "ordinary@example.com"})
+    void formerTestersAndRegularUsersUseTheSamePaidAnalysisFlow(String email) {
         actor.setEmail(email);
         when(context.requireUser(email)).thenReturn(actor);
-        if (!company) {
-            vehicle.assignToUser(actor);
-            when(context.findWorkspaceMembership(actor)).thenReturn(Optional.empty());
-        }
         var wallet = mock(CreditWalletService.class);
         var token = java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service, "creditWallets", wallet);
-        when(wallet.reserve(actor, company, "ANALYSIS", "inspection:30", "inspection:30"))
+        when(wallet.reserve(actor, "ANALYSIS", "inspection:30", "inspection:30"))
                 .thenReturn(new CreditWalletService.Reservation(token, false));
         successfulAnalysis();
 
         var result = service.analyzeInspection(30L, email);
 
         assertEquals(ReportStatus.COMPLETED, result.getReportStatus());
-        verify(wallet).reserve(actor, company, "ANALYSIS", "inspection:30", "inspection:30");
+        verify(wallet).reserve(actor, "ANALYSIS", "inspection:30", "inspection:30");
         verify(wallet).complete(actor, token);
         verify(wallet, never()).release(any(), any());
         verify(ai).analyze(Path.of("image.jpg"), Path.of("context-image.jpg"), null);
 
         // Reopening a paid result is idempotent for both account types.
         service.analyzeInspection(30L, email);
-        verify(wallet, times(1)).reserve(any(), anyBoolean(), anyString(), anyString(), anyString());
+        verify(wallet, times(1)).reserve(any(), anyString(), anyString(), anyString());
         verify(reports, times(1)).generateReport(any());
     }
 
@@ -164,7 +147,7 @@ class DamageInspectionServiceTest {
         when(context.requireUser(email)).thenReturn(actor);
         var wallet = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", wallet);
-        when(wallet.reserve(eq(actor), eq(true), eq("ANALYSIS"), anyString(), anyString()))
+        when(wallet.reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString()))
                 .thenThrow(new com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException("No credits"));
 
         assertThrows(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException.class,
@@ -179,7 +162,7 @@ class DamageInspectionServiceTest {
     void obsoletePilotConfigurationCannotRestrictGeneralAccess() {
         var wallet = mock(CreditWalletService.class);
         var token = java.util.UUID.randomUUID();
-        when(wallet.reserve(eq(actor), eq(true), eq("ANALYSIS"), anyString(), anyString()))
+        when(wallet.reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token, false));
         successfulAnalysis();
         new org.springframework.boot.test.context.runner.ApplicationContextRunner()
@@ -199,16 +182,16 @@ class DamageInspectionServiceTest {
 
     @ParameterizedTest
     @EnumSource(SubscriptionPlan.class)
-    void memberUsesSharedQuotaRegardlessOfPersonalPlanAndPreservesCreator(SubscriptionPlan plan) {
+    void individualQuotaPreservesCreator(SubscriptionPlan plan) {
         actor.setSubscriptionPlan(plan);
         when(
                 analysisUsageRepository
-                        .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                10L,
+                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                actor.getId(),
                                 NOW.toLocalDate().withDayOfMonth(1).atStartOfDay(),
                                 NOW.toLocalDate().withDayOfMonth(1).plusMonths(1).atStartOfDay()
                         )
-        ).thenReturn(99L);
+        ).thenReturn(0L);
         successfulAnalysis();
 
         var result = service.analyzeInspection(30L, actor.getEmail());
@@ -218,27 +201,19 @@ class DamageInspectionServiceTest {
         assertEquals(creator.getId(), result.getUserId());
         assertSame(creator, inspection.getUser());
         assertEquals(NOW, inspection.getAnalysisStartedAt());
-        verify(
-                analysisUsageRepository,
-                never()
-        ).countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                any(),
-                any(),
-                any()
-        );
-        verify(businesses).findByIdForUpdate(10L);
+        verify(users).findByIdForUpdate(actor.getId());
     }
 
     @Test
-    void hundredCompanyAnalysesBlockBeforeExternalCallsOrReservation() {
+    void exhaustedFreeQuotaBlocksBeforeExternalCallsOrReservation() {
         when(
                 analysisUsageRepository
-                        .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                eq(10L),
+                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                                eq(actor.getId()),
                                 any(LocalDateTime.class),
                                 any(LocalDateTime.class)
                         )
-        ).thenReturn(100L);
+        ).thenReturn(1L);
 
         assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
 
@@ -248,57 +223,54 @@ class DamageInspectionServiceTest {
         verify(ai).validateImage(Path.of("image.jpg"), "damage");
         verify(ai).validateImage(Path.of("context-image.jpg"), "context");
         verify(ai, never()).analyze(any(), any(), any());
-        verify(ai, never()).analyze(any(), any(), any());
         verifyNoInteractions(reports);
     }
 
     @Test
-    void memberCanCreateInspectionForCompanyVehicleWithCreatorAudit() {
-        when(vehicles.findByIdAndBusinessAccountIdAndArchivedFalse(20L, 10L))
+    void ownerCanCreateInspectionForVehicleWithCreatorAudit() {
+        when(vehicles.findByIdAndUserIdAndArchivedFalse(20L, actor.getId()))
                 .thenReturn(Optional.of(vehicle));
 
         var result = service.createInspection(20L, " İzmir ", 38.4, 27.1, actor.getEmail());
 
         assertEquals(actor.getId(), result.getUserId());
         assertEquals(20L, result.getVehicleId());
-        verify(vehicles, never()).findByIdAndUserIdAndArchivedFalse(any(), any());
+        verify(vehicles).findByIdAndUserIdAndArchivedFalse(20L, actor.getId());
         verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
-    void memberCannotCreateInspectionForPersonalOrOtherCompanyVehicle() {
-        when(vehicles.findByIdAndBusinessAccountIdAndArchivedFalse(99L, 10L))
+    void userCannotCreateInspectionForAnotherVehicle() {
+        when(vehicles.findByIdAndUserIdAndArchivedFalse(99L, actor.getId()))
                 .thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class,
                 () -> service.createInspection(99L, "İzmir", 38.4, 27.1, actor.getEmail()));
         verify(inspections, never()).save(any());
-        verify(vehicles, never()).findByIdAndUserIdAndArchivedFalse(any(), any());
     }
 
     @Test
-    void companyHistoryIncludesOtherCreatorsAndArchivedVehicles() {
+    void historyIncludesOtherCreatorsAndArchivedVehicles() {
         vehicle.setArchived(true);
-        when(inspections.findAllByVehicleBusinessAccountIdOrderByCreatedAtDesc(10L))
+        when(inspections.findAllByVehicleUserIdOrderByCreatedAtDesc(actor.getId()))
                 .thenReturn(List.of(inspection));
 
         assertEquals(creator.getId(), service.getMyInspections(actor.getEmail()).getFirst().getUserId());
         assertEquals(creator.getId(), service.getMyInspectionById(30L, actor.getEmail()).getUserId());
-        verify(inspections, never())
-                .findAllByVehicleUserIdAndVehicleBusinessAccountIsNullOrderByCreatedAtDesc(any());
     }
 
     @Test
     void personalHistoryUsesVehicleOwnership() {
-        when(context.findWorkspaceMembership(actor)).thenReturn(Optional.empty());
-        when(inspections.findAllByVehicleUserIdAndVehicleBusinessAccountIsNullOrderByCreatedAtDesc(actor.getId()))
+        when(inspections.findAllByVehicleUserIdOrderByCreatedAtDesc(actor.getId()))
                 .thenReturn(List.of());
         assertTrue(service.getMyInspections(actor.getEmail()).isEmpty());
-        verify(inspections, never()).findAllByVehicleBusinessAccountIdOrderByCreatedAtDesc(any());
     }
 
     @Test
-    void outsiderCannotReadAnalyzeUploadOrRegenerateCompanyInspectionEvenIfCreator() {
-        when(context.findWorkspaceMembership(actor)).thenReturn(Optional.empty());
+    void outsiderCannotReadAnalyzeUploadOrRegenerateInspectionEvenIfCreator() {
+        Vehicle foreign = new Vehicle("FOREIGN", "Brand", "Model", 2020, 0, creator);
+        inspection = new DamageInspection(foreign, actor, InspectionStatus.PENDING);
+        when(inspections.findById(30L)).thenReturn(Optional.of(inspection));
+        when(inspections.findByIdForUpdate(30L)).thenReturn(Optional.of(inspection));
         inspection.setUser(actor);
         assertThrows(ResourceNotFoundException.class, () -> service.getMyInspectionById(30L, actor.getEmail()));
         assertThrows(ResourceNotFoundException.class, () -> service.getInspectionImage(30L, actor.getEmail()));
@@ -307,29 +279,12 @@ class DamageInspectionServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> service.regenerateReport(30L, actor.getEmail()));
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports, storage, businesses);
+        verifyNoInteractions(reports, storage);
         verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
-    void memberCannotReadOwnPersonalInspection() {
-        vehicle.assignToUser(actor);
-        inspection.setUser(actor);
-        assertThrows(ResourceNotFoundException.class, () -> service.getMyInspectionById(30L, actor.getEmail()));
-    }
-
-    @Test
-    void memberCannotReadAnotherCompanyInspection() {
-        BusinessAccount other = new BusinessAccount("Other");
-        ReflectionTestUtils.setField(other, "id", 11L);
-        vehicle.assignToBusiness(other);
-        assertThrows(ResourceNotFoundException.class, () -> service.getMyInspectionById(30L, actor.getEmail()));
-    }
-
-    @Test
     void personalAnalysisKeepsPersonalQuota() {
-        when(context.findWorkspaceMembership(actor)).thenReturn(Optional.empty());
-        vehicle.assignToUser(actor);
         successfulAnalysis();
 
         assertEquals(InspectionStatus.COMPLETED, service.analyzeInspection(30L, actor.getEmail()).getStatus());
@@ -341,7 +296,6 @@ class DamageInspectionServiceTest {
                 );
         verify(analysisUsageRepository)
                 .save(any(AnalysisUsage.class));
-        verifyNoInteractions(businesses);
     }
 
     @Test
@@ -350,7 +304,6 @@ class DamageInspectionServiceTest {
         assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(businesses);
         verifyNoInteractions(analysisUsageRepository);
     }
 
@@ -382,8 +335,8 @@ class DamageInspectionServiceTest {
         service.analyzeInspection(30L, actor.getEmail());
 
         verify(analysisUsageRepository, times(1))
-                .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        eq(10L),
+                .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                        eq(actor.getId()),
                         any(LocalDateTime.class),
                         any(LocalDateTime.class)
                 );
@@ -398,12 +351,12 @@ class DamageInspectionServiceTest {
         inspection.setStatus(InspectionStatus.FAILED);
         when(
                 analysisUsageRepository
-                        .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                eq(10L),
+                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                                eq(actor.getId()),
                                 any(LocalDateTime.class),
                                 any(LocalDateTime.class)
                         )
-        ).thenReturn(100L);
+        ).thenReturn(1L);
         assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
         assertEquals(NOW.minusMonths(1), inspection.getAnalysisStartedAt());
         verify(ai).validateImage(Path.of("image.jpg"), "damage");
@@ -413,7 +366,7 @@ class DamageInspectionServiceTest {
     }
 
     @Test
-    void companyPhotoCannotBeReplacedAfterAnalysisStarts() {
+    void photoCannotBeReplacedAfterAnalysisStarts() {
         inspection.setAnalysisStartedAt(NOW);
         assertThrows(IllegalStateException.class,
                 () -> service.uploadInspectionImage(30L, image(), actor.getEmail()));
@@ -423,7 +376,7 @@ class DamageInspectionServiceTest {
     }
 
     @Test
-    void memberCanUploadAndReadPhotoBeforeAnalysisWithoutChangingCreator() {
+    void ownerCanUploadAndReadPhotoBeforeAnalysisWithoutChangingCreator() {
         when(storage.storeImage(any())).thenReturn("new.jpg");
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -450,11 +403,11 @@ class DamageInspectionServiceTest {
         assertThrows(IllegalStateException.class, () -> service.regenerateReport(30L, actor.getEmail()));
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports, storage, businesses);
+        verifyNoInteractions(reports, storage);
     }
 
     @Test
-    void completedCompanyInspectionCannotRerunAnalysisButCanRegenerateReport() {
+    void completedInspectionCannotRerunAnalysisButCanRegenerateReport() {
         inspection.setStatus(InspectionStatus.COMPLETED);
         inspection.setDamageSeverity(DamageSeverity.NONE);
         inspection.setAnalysisStartedAt(NOW);
@@ -468,7 +421,7 @@ class DamageInspectionServiceTest {
         assertEquals(NOW, inspection.getAnalysisStartedAt());
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports, businesses);
+        verifyNoInteractions(reports);
         verifyNoInteractions(analysisUsageRepository);
     }
 
@@ -632,7 +585,7 @@ class DamageInspectionServiceTest {
         var wallets = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", wallets);
         var token = java.util.UUID.randomUUID();
-        when(wallets.reserve(any(), anyBoolean(), anyString(), anyString(), anyString()))
+        when(wallets.reserve(any(), anyString(), anyString(), anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token, false));
         when(ai.validateImage(Path.of(overview ? "context-image.jpg" : "image.jpg"), overview ? "context" : "damage"))
                 .thenReturn(new ImageQualityResponse(false, "IMAGE_RESOLUTION_EXCEEDED", "Fotoğraf 24 MP sınırını aşıyor."));
@@ -703,7 +656,7 @@ class DamageInspectionServiceTest {
     void creditReservationIsRequiredBeforeAnyInference() {
         var wallet=mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenThrow(new com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException("No credits"));
         assertThrows(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException.class,
                 () -> service.analyzeInspection(30L,actor.getEmail()));
@@ -716,7 +669,7 @@ class DamageInspectionServiceTest {
     void successfulCreditAnalysisCommitsOnceAndIncludesReportAccess() {
         var wallet=mock(CreditWalletService.class);var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         successfulAnalysis();
         assertEquals(InspectionStatus.COMPLETED,service.analyzeInspection(30L,actor.getEmail()).getStatus());
@@ -724,7 +677,7 @@ class DamageInspectionServiceTest {
         verify(wallet,never()).release(any(),any());
         assertTrue(inspection.isReportAccessGranted());
         service.regenerateReport(30L,actor.getEmail());
-        verify(wallet,times(1)).reserve(any(),anyBoolean(),anyString(),anyString(),anyString());
+        verify(wallet,times(1)).reserve(any(),anyString(),anyString(),anyString());
         verify(wallet,times(1)).complete(actor,token);
     }
 
@@ -732,7 +685,7 @@ class DamageInspectionServiceTest {
     void invalidPhotoReleasesCreditWithoutCharge() {
         var wallet=mock(CreditWalletService.class);var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         when(ai.validateImage(any(),anyString())).thenReturn(new ImageQualityResponse(false,"INVALID","Invalid photo"));
         assertThrows(UnsuitableInspectionImageException.class,() -> service.analyzeInspection(30L,actor.getEmail()));
@@ -745,7 +698,7 @@ class DamageInspectionServiceTest {
         var wallet=mock(CreditWalletService.class);
         var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         when(wallet.reservationActive(actor,token)).thenReturn(true);
         AiAnalysisResponse uncertain=GeminiVisionFixtures.uncertain();
@@ -764,7 +717,7 @@ class DamageInspectionServiceTest {
         var wallet=mock(CreditWalletService.class);
         var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         when(ai.analyze(any(), any(), any())).thenReturn(GeminiVisionFixtures.unknown());
         when(reports.generateReport(any())).thenReturn(report());
@@ -782,7 +735,7 @@ class DamageInspectionServiceTest {
         var wallet = mock(CreditWalletService.class);
         var token = java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service, "creditWallets", wallet);
-        when(wallet.reserve(eq(actor), eq(true), eq("ANALYSIS"), anyString(), anyString()))
+        when(wallet.reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token, false));
         when(ai.analyze(any(), any(), any())).thenReturn(minorAnalysisResponse());
         when(reports.generateReport(any())).thenReturn(report());
@@ -793,7 +746,7 @@ class DamageInspectionServiceTest {
         assertEquals(first.getReport(), replay.getReport());
         verify(ai).analyze(Path.of("image.jpg"), Path.of("context-image.jpg"), "FRONT");
         verify(reports).generateReport(any());
-        verify(wallet).reserve(eq(actor), eq(true), eq("ANALYSIS"), anyString(), anyString());
+        verify(wallet).reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString());
         verify(wallet).complete(actor, token);
         verify(wallet, never()).release(any(), any());
     }
@@ -804,7 +757,7 @@ class DamageInspectionServiceTest {
         var expired = java.util.UUID.randomUUID();
         var retry = java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service, "creditWallets", wallet);
-        when(wallet.reserve(eq(actor), eq(true), eq("ANALYSIS"), anyString(), anyString()))
+        when(wallet.reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString()))
                 .thenReturn(new CreditWalletService.Reservation(expired, false),
                         new CreditWalletService.Reservation(retry, false));
         doThrow(new IllegalStateException("Reservation expired")).when(wallet).complete(actor, expired);
@@ -829,7 +782,7 @@ class DamageInspectionServiceTest {
     void failedLegacyReportReleasesReservedCredit() {
         var wallet=mock(CreditWalletService.class);var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         inspection.setStatus(InspectionStatus.COMPLETED);inspection.setDamageSeverity(DamageSeverity.MINOR);
         when(reports.generateReport(any())).thenThrow(new IllegalStateException("upstream failure"));
@@ -843,40 +796,11 @@ class DamageInspectionServiceTest {
         lenient().when(reports.generateReport(any())).thenReturn(report());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void selectedWorkspaceAuthorizesTheVehicleAndChoosesOnlyItsCreditPool(boolean company) {
-        var memberships = mock(BusinessMemberRepository.class);
-        var subscriptions = mock(SubscriptionService.class);
-        var actualContext = new BusinessContextService(users, memberships, subscriptions);
-        when(users.findByEmail(actor.getEmail())).thenReturn(Optional.of(actor));
-        if (company) when(memberships.findByUserId(actor.getId())).thenReturn(Optional.of(new BusinessMember(business, actor, BusinessRole.MEMBER)));
-        if (!company) vehicle.assignToUser(actor);
-        var wallet = mock(CreditWalletService.class);
-        var token = java.util.UUID.randomUUID();
-        service = new DamageInspectionService(inspections, vehicles, actualContext,
-                new InspectionAccessService(inspections, actualContext), businesses, users, CLOCK,
-                storage, ai, reports, transactions, subscriptions);
-        ReflectionTestUtils.setField(service, "creditWallets", wallet);
-        when(wallet.reserve(eq(actor), eq(company), eq("ANALYSIS"), anyString(), anyString()))
-                .thenReturn(new CreditWalletService.Reservation(token, false));
-        successfulAnalysis();
-        WorkspaceResolverTest.request(company ? "BUSINESS" : "PERSONAL");
-        try {
-            assertEquals(ReportStatus.COMPLETED, service.analyzeInspection(30L, actor.getEmail()).getReportStatus());
-            verify(wallet).reserve(eq(actor), eq(company), eq("ANALYSIS"), anyString(), anyString());
-            verify(wallet).complete(actor, token);
-            verify(ai).analyze(Path.of("image.jpg"), Path.of("context-image.jpg"), null);
-        } finally {
-            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-        }
-    }
-
     @Test
     void reportFailureAfterDetectionReleasesCreditAndRetryChargesOnce() {
         var wallet=mock(CreditWalletService.class);var token=java.util.UUID.randomUUID();
         ReflectionTestUtils.setField(service,"creditWallets",wallet);
-        when(wallet.reserve(eq(actor),eq(true),eq("ANALYSIS"),anyString(),anyString()))
+        when(wallet.reserve(eq(actor),eq("ANALYSIS"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,false));
         when(storage.resolveStoredFile("image.jpg")).thenReturn(Path.of("image.jpg"));
         when(ai.analyze(any(), any(), any())).thenReturn(minorAnalysisResponse());

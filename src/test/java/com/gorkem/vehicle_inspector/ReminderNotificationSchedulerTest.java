@@ -2,7 +2,6 @@ package com.gorkem.vehicle_inspector;
 
 import com.gorkem.vehicle_inspector.entity.*;
 import com.gorkem.vehicle_inspector.repository.AppNotificationRepository;
-import com.gorkem.vehicle_inspector.repository.BusinessMemberRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleReminderRepository;
 import com.gorkem.vehicle_inspector.service.FcmPushService;
 import com.gorkem.vehicle_inspector.service.ReminderNotificationScheduler;
@@ -24,7 +23,6 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class ReminderNotificationSchedulerTest {
     @Mock private VehicleReminderRepository reminders;
-    @Mock private BusinessMemberRepository members;
     @Mock private AppNotificationRepository notifications;
     @Mock private FcmPushService push;
 
@@ -34,7 +32,7 @@ class ReminderNotificationSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        scheduler = new ReminderNotificationScheduler(reminders, members,
+        scheduler = new ReminderNotificationScheduler(reminders,
                 notifications, push, Clock.fixed(
                 Instant.parse("2026-09-16T09:00:00Z"), ZoneOffset.UTC));
         user = mock(User.class);
@@ -74,41 +72,6 @@ class ReminderNotificationSchedulerTest {
 
         verify(notifications).save(any(AppNotification.class));
         verify(push).send(any(AppNotification.class));
-    }
-
-    @Test
-    void businessReminderShouldCreateOneNotificationPerCurrentMember() {
-        BusinessAccount business = new BusinessAccount("ABC Ekspertiz");
-        ReflectionTestUtils.setField(business, "id", 10L);
-        vehicle = new Vehicle("35ABC123", "Honda", "City", 2022, 100_000, business);
-        ReflectionTestUtils.setField(vehicle, "id", 5L);
-        User second = mock(User.class);
-        when(second.getId()).thenReturn(2L);
-        when(members.findByBusinessAccountId(10L)).thenReturn(List.of(
-                new BusinessMember(business, user, BusinessRole.OWNER),
-                new BusinessMember(business, second, BusinessRole.MEMBER)));
-        VehicleReminder reminder = reminder(ReminderType.TIRE_CHECK,
-                LocalDate.of(2026, 10, 16), null);
-        when(reminders.findAllByCompletedAtIsNull()).thenReturn(List.of(reminder));
-
-        scheduler.evaluateDueReminders();
-
-        verify(notifications, times(2)).save(any(AppNotification.class));
-        verify(push, times(2)).send(any(AppNotification.class));
-    }
-
-    @Test void sandboxReminderSkipsMembersWhoseTestAuthorizationWasRevoked() {
-        BusinessAccount business=new BusinessAccount("Isolated test",true);
-        ReflectionTestUtils.setField(business,"id",10L);
-        vehicle=new Vehicle("TEST01","Brand","Model",2024,0,business);
-        ReflectionTestUtils.setField(vehicle,"id",5L);
-        var policy=mock(com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy.class);
-        ReflectionTestUtils.setField(scheduler,"businessBilling",policy);
-        when(policy.allowsCompanyAccess(user,10L)).thenReturn(false);
-        when(members.findByBusinessAccountId(10L)).thenReturn(List.of(new BusinessMember(business,user,BusinessRole.MEMBER)));
-        when(reminders.findAllByCompletedAtIsNull()).thenReturn(List.of(reminder(ReminderType.TIRE_CHECK,LocalDate.of(2026,9,23),null)));
-        scheduler.evaluateDueReminders();
-        verifyNoInteractions(notifications,push);
     }
 
     private VehicleReminder reminder(ReminderType type, LocalDate date, Integer mileage) {

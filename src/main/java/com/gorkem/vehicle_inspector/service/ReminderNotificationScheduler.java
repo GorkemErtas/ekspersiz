@@ -2,7 +2,6 @@ package com.gorkem.vehicle_inspector.service;
 
 import com.gorkem.vehicle_inspector.entity.*;
 import com.gorkem.vehicle_inspector.repository.AppNotificationRepository;
-import com.gorkem.vehicle_inspector.repository.BusinessMemberRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleReminderRepository;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -16,21 +15,16 @@ import java.util.List;
 
 @Service
 public class ReminderNotificationScheduler {
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy businessBilling;
     private static final List<Integer> DATE_THRESHOLDS = List.of(30, 7, 1, 0);
     private final VehicleReminderRepository reminders;
-    private final BusinessMemberRepository members;
     private final AppNotificationRepository notifications;
     private final FcmPushService push;
     private final Clock clock;
 
     public ReminderNotificationScheduler(VehicleReminderRepository reminders,
-                                         BusinessMemberRepository members,
                                          AppNotificationRepository notifications,
                                          FcmPushService push, Clock clock) {
         this.reminders = reminders;
-        this.members = members;
         this.notifications = notifications;
         this.push = push;
         this.clock = clock;
@@ -50,11 +44,11 @@ public class ReminderNotificationScheduler {
         if (reminder.getDueDate() != null) {
             long days = ChronoUnit.DAYS.between(today, reminder.getDueDate());
             if (days < 0) {
-                createForRecipients(reminder, "date:overdue",
+                notifyOwner(reminder, "date:overdue",
                         NotificationSeverity.CRITICAL, title(reminder),
                         reminder.getVehicle().getPlate() + " için tarih geçti.");
             } else if (DATE_THRESHOLDS.contains((int) days)) {
-                createForRecipients(reminder, "date:" + days,
+                notifyOwner(reminder, "date:" + days,
                         severity(days), title(reminder), dateBody(reminder, days));
             }
         }
@@ -64,38 +58,28 @@ public class ReminderNotificationScheduler {
             Integer threshold = remaining <= 0 ? 0 : remaining <= 500 ? 500
                     : remaining <= 2_000 ? 2_000 : null;
             if (threshold != null) {
-                createForRecipients(reminder, "mileage:" + threshold,
+                notifyOwner(reminder, "mileage:" + threshold,
                         threshold == 0 ? NotificationSeverity.CRITICAL : NotificationSeverity.WARNING,
                         title(reminder), mileageBody(reminder, remaining));
             }
         }
     }
 
-    private void createForRecipients(VehicleReminder reminder, String thresholdKey,
+    private void notifyOwner(VehicleReminder reminder, String thresholdKey,
                                      NotificationSeverity severity, String title,
                                      String body) {
-        for (User recipient : recipients(reminder.getVehicle())) {
-            String eventKey = "reminder:" + reminder.getId() + ":" + thresholdKey;
-            if (notifications.existsByUserIdAndEventKey(recipient.getId(), eventKey)) continue;
-            LocalDateTime now = LocalDateTime.now(clock);
-            AppNotification notification = notifications.save(new AppNotification(
-                    recipient, reminder.getVehicle(), reminder, eventKey,
-                    NotificationType.VEHICLE_REMINDER, severity, title, body,
-                    "vehicle:" + reminder.getVehicle().getId(), now));
-            notification.markPushAttempted(now);
-            notifications.saveAndFlush(notification);
-            push.send(notification);
-        }
-    }
-
-    private List<User> recipients(Vehicle vehicle) {
-        if (vehicle.getBusinessAccount() == null) {
-            return vehicle.getUser() == null ? List.of() : List.of(vehicle.getUser());
-        }
-        return members.findByBusinessAccountId(vehicle.getBusinessAccount().getId())
-                .stream().map(BusinessMember::getUser)
-                .filter(user -> businessBilling == null || businessBilling.allowsCompanyAccess(user, vehicle.getBusinessAccount().getId()))
-                .toList();
+        User recipient = reminder.getVehicle().getUser();
+        if (recipient == null) return;
+        String eventKey = "reminder:" + reminder.getId() + ":" + thresholdKey;
+        if (notifications.existsByUserIdAndEventKey(recipient.getId(), eventKey)) return;
+        LocalDateTime now = LocalDateTime.now(clock);
+        AppNotification notification = notifications.save(new AppNotification(
+                recipient, reminder.getVehicle(), reminder, eventKey,
+                NotificationType.VEHICLE_REMINDER, severity, title, body,
+                "vehicle:" + reminder.getVehicle().getId(), now));
+        notification.markPushAttempted(now);
+        notifications.saveAndFlush(notification);
+        push.send(notification);
     }
 
     private NotificationSeverity severity(long days) {

@@ -29,7 +29,7 @@ public class NearbyServiceService {
     private static final int MAX_RESULTS =
             20;
 
-    private final BusinessContextService businessContextService;
+    private final UserLookup userLookup;
     private final InspectionAccessService inspectionAccessService;
     private final TransactionTemplate transactionTemplate;
 
@@ -40,14 +40,14 @@ public class NearbyServiceService {
             googlePlacesClient;
 
     public NearbyServiceService(
-            BusinessContextService businessContextService,
+            UserLookup userLookup,
             InspectionAccessService inspectionAccessService,
             PlatformTransactionManager transactionManager,
             GeminiNearbyServiceSearchService
                     geminiNearbyServiceSearchService,
             GooglePlacesClient googlePlacesClient
     ) {
-        this.businessContextService = businessContextService;
+        this.userLookup = userLookup;
         this.inspectionAccessService = inspectionAccessService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setReadOnly(true);
@@ -70,7 +70,7 @@ public class NearbyServiceService {
         }
 
         NearbySearchContext context = transactionTemplate.execute(status -> {
-            User user = businessContextService.requireUser(userEmail);
+            User user = userLookup.requireUser(userEmail);
             DamageInspection inspection = inspectionAccessService.requireInspection(inspectionId, user);
             Double latitude = inspection.getLocationLatitude();
             Double longitude = inspection.getLocationLongitude();

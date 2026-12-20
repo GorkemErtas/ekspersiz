@@ -13,14 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class InspectionAccessService {
 
     private final DamageInspectionRepository inspectionRepository;
-    private final BusinessContextService businessContextService;
 
     public InspectionAccessService(
-            DamageInspectionRepository inspectionRepository,
-            BusinessContextService businessContextService
+            DamageInspectionRepository inspectionRepository
     ) {
         this.inspectionRepository = inspectionRepository;
-        this.businessContextService = businessContextService;
     }
 
     @Transactional(readOnly = true)
@@ -39,13 +36,8 @@ public class InspectionAccessService {
 
     private DamageInspection validateAccess(DamageInspection inspection, User user) {
         Vehicle vehicle = inspection.getVehicle();
-        boolean accessible = businessContextService.findWorkspaceMembership(user)
-                .map(member -> vehicle.getBusinessAccount() != null
-                        && member.getBusinessAccount().getId()
-                        .equals(vehicle.getBusinessAccount().getId()))
-                .orElseGet(() -> vehicle.getBusinessAccount() == null
-                        && vehicle.getUser() != null
-                        && user.getId().equals(vehicle.getUser().getId()));
+        boolean accessible = vehicle != null && vehicle.getUser() != null
+                && user.getId().equals(vehicle.getUser().getId());
 
         if (!accessible) {
             throw notFound(inspection.getId());

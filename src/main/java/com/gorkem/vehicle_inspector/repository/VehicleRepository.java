@@ -42,27 +42,5 @@ public interface VehicleRepository
             Long userId
     );
 
-    List<Vehicle>
-    findAllByBusinessAccountIdAndArchivedFalseOrderByIdDesc(
-            Long businessAccountId
-    );
-
-    Optional<Vehicle>
-    findByIdAndBusinessAccountIdAndArchivedFalse(
-            Long id,
-            Long businessAccountId
-    );
-
-    Optional<Vehicle> findByIdAndBusinessAccountId(Long id, Long businessAccountId);
-
-    Optional<Vehicle>
-    findByBusinessAccountIdAndPrimaryVehicleTrueAndArchivedFalse(
-            Long businessAccountId
-    );
-
-    long countByBusinessAccountIdAndArchivedFalse(
-            Long businessAccountId
-    );
-
     List<Vehicle> findAllByUserId(Long userId);
 }

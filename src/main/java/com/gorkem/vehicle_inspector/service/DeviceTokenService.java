@@ -13,19 +13,19 @@ import java.time.LocalDateTime;
 @Service
 public class DeviceTokenService {
     private final DeviceTokenRepository tokens;
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final Clock clock;
 
     public DeviceTokenService(DeviceTokenRepository tokens,
-                              BusinessContextService businessContext, Clock clock) {
+                              UserLookup userLookup, Clock clock) {
         this.tokens = tokens;
-        this.businessContext = businessContext;
+        this.userLookup = userLookup;
         this.clock = clock;
     }
 
     @Transactional
     public void register(DeviceTokenRequest request, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         String tokenValue = request.token().trim();
         LocalDateTime now = LocalDateTime.now(clock);
         DeviceToken token = tokens.findByToken(tokenValue)
@@ -36,7 +36,7 @@ public class DeviceTokenService {
 
     @Transactional
     public void unregister(String tokenValue, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         tokens.findByToken(tokenValue.trim())
                 .filter(token -> token.getUser().getId().equals(user.getId()))
                 .ifPresent(token -> {

@@ -13,7 +13,7 @@ import java.util.List;
 
 @Service
 public class VehicleOverviewService {
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final VehicleAccessService vehicleAccess;
     private final MaintenanceRecordRepository maintenance;
     private final VehicleReminderRepository reminders;
@@ -22,7 +22,7 @@ public class VehicleOverviewService {
     private final MaintenanceService maintenanceService;
     private final ReminderService reminderService;
 
-    public VehicleOverviewService(BusinessContextService businessContext,
+    public VehicleOverviewService(UserLookup userLookup,
                                   VehicleAccessService vehicleAccess,
                                   MaintenanceRecordRepository maintenance,
                                   VehicleReminderRepository reminders,
@@ -30,7 +30,7 @@ public class VehicleOverviewService {
                                   DamageInspectionRepository inspections,
                                   MaintenanceService maintenanceService,
                                   ReminderService reminderService) {
-        this.businessContext = businessContext; this.vehicleAccess = vehicleAccess;
+        this.userLookup = userLookup; this.vehicleAccess = vehicleAccess;
         this.maintenance = maintenance; this.reminders = reminders;
         this.mileageRecords = mileageRecords; this.inspections = inspections;
         this.maintenanceService = maintenanceService; this.reminderService = reminderService;
@@ -65,7 +65,7 @@ public class VehicleOverviewService {
 
     @Transactional(readOnly = true)
     public VehicleOverviewResponse overview(Long vehicleId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         MaintenanceResponse latestMaintenance = maintenance
                 .findFirstByVehicleIdOrderByMaintenanceDateDescIdDesc(vehicleId)
@@ -91,7 +91,7 @@ public class VehicleOverviewService {
 
     @Transactional(readOnly = true)
     public List<VehicleHistoryItemResponse> history(Long vehicleId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireVehicleIncludingArchived(vehicleId, user);
         List<VehicleHistoryItemResponse> items = new ArrayList<>();
         if (vehicle.getCreatedAt() != null) {

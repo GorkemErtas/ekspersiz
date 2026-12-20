@@ -6,9 +6,7 @@ import com.gorkem.vehicle_inspector.dto.response.VehicleResponse;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.entity.Vehicle;
 import com.gorkem.vehicle_inspector.exception.DuplicateResourceException;
-import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
 import com.gorkem.vehicle_inspector.mapper.VehicleMapper;
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
 import com.gorkem.vehicle_inspector.repository.VehicleRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleMileageRecordRepository;
 import com.gorkem.vehicle_inspector.entity.VehicleMileageRecord;
@@ -23,23 +21,26 @@ import java.time.LocalDateTime;
 public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
+    private final VehicleAccessService vehicleAccess;
     private final SubscriptionService subscriptionService;
-    private final BusinessContextService businessContextService;
+    private final UserLookup userLookup;
     private final VehicleTrackingInitializer trackingInitializer;
     private final VehicleMileageRecordRepository mileageRecords;
     private final Clock clock;
 
     public VehicleService(
             VehicleRepository vehicleRepository,
+            VehicleAccessService vehicleAccess,
             SubscriptionService subscriptionService,
-            BusinessContextService businessContextService,
+            UserLookup userLookup,
             VehicleTrackingInitializer trackingInitializer,
             VehicleMileageRecordRepository mileageRecords,
             Clock clock
     ) {
         this.vehicleRepository = vehicleRepository;
+        this.vehicleAccess = vehicleAccess;
         this.subscriptionService = subscriptionService;
-        this.businessContextService = businessContextService;
+        this.userLookup = userLookup;
         this.trackingInitializer = trackingInitializer;
         this.mileageRecords = mileageRecords;
         this.clock = clock;
@@ -51,7 +52,7 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
@@ -65,50 +66,9 @@ public class VehicleService {
             );
         }
 
-        Vehicle vehicle;
-
-        if (!businessContextService.isBusinessWorkspace(user)) {
-
-            // Kişisel kullanım → kullanıcının kendi plan limiti
-            subscriptionService.validateVehicleLimit(user);
-
-            vehicle = VehicleMapper.toEntity(
-                    request,
-                    user
-            );
-
-            boolean hasActiveVehicle =
-                    vehicleRepository
-                            .countByUserIdAndArchivedFalse(
-                                    user.getId()
-                            ) > 0;
-
-            vehicle.setPrimaryVehicle(!hasActiveVehicle);
-
-        } else {
-
-            // Business kullanımı → şirketin ortak limiti
-            BusinessAccount businessAccount =
-                    businessContextService
-                            .requireBusinessAccount(user);
-
-            subscriptionService.validateBusinessVehicleLimit(
-                    businessAccount
-            );
-
-            vehicle = VehicleMapper.toEntity(
-                    request,
-                    businessAccount
-            );
-
-            boolean hasActiveVehicle =
-                    vehicleRepository
-                            .countByBusinessAccountIdAndArchivedFalse(
-                                    businessAccount.getId()
-                            ) > 0;
-
-            vehicle.setPrimaryVehicle(!hasActiveVehicle);
-        }
+        long activeCount = subscriptionService.validateVehicleLimit(user);
+        Vehicle vehicle = VehicleMapper.toEntity(request, user);
+        vehicle.setPrimaryVehicle(activeCount == 0);
 
         vehicle.initializeCreatedAt(LocalDateTime.now(clock));
         Vehicle savedVehicle = vehicleRepository.save(vehicle);
@@ -121,29 +81,11 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
-        List<Vehicle> vehicles;
-
-        if (!businessContextService.isBusinessWorkspace(user)) {
-            vehicles =
-                    vehicleRepository
-                            .findAllByUserIdAndArchivedFalseOrderByIdDesc(
-                                    user.getId()
-                            );
-        } else {
-            BusinessAccount businessAccount =
-                    businessContextService
-                            .requireBusinessAccount(user);
-
-            vehicles =
-                    vehicleRepository
-                            .findAllByBusinessAccountIdAndArchivedFalseOrderByIdDesc(
-                                    businessAccount.getId()
-                            );
-        }
+        List<Vehicle> vehicles = vehicleRepository.findAllByUserIdAndArchivedFalseOrderByIdDesc(user.getId());
 
         return vehicles.stream()
                 .map(VehicleMapper::toResponse)
@@ -156,12 +98,12 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
         return VehicleMapper.toResponse(
-                findAccessibleVehicle(id, user)
+                vehicleAccess.requireActiveVehicle(id, user)
         );
     }
 
@@ -172,12 +114,12 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
         Vehicle vehicle =
-                findAccessibleVehicle(id, user);
+                vehicleAccess.requireActiveVehicle(id, user);
 
         String normalizedPlate = normalizePlate(request.getPlate());
 
@@ -202,42 +144,24 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
         Vehicle selectedVehicle =
-                findAccessibleVehicle(id, user);
+                vehicleAccess.requireActiveVehicle(id, user);
 
-        if (!businessContextService.isBusinessWorkspace(user)) {
-            vehicleRepository
-                    .findByUserIdAndPrimaryVehicleTrueAndArchivedFalse(
-                            user.getId()
-                    )
-                    .filter(current ->
-                            !current.getId()
-                                    .equals(selectedVehicle.getId())
-                    )
-                    .ifPresent(current ->
-                            current.setPrimaryVehicle(false)
-                    );
-        } else {
-            BusinessAccount businessAccount =
-                    businessContextService
-                            .requireBusinessAccount(user);
-
-            vehicleRepository
-                    .findByBusinessAccountIdAndPrimaryVehicleTrueAndArchivedFalse(
-                            businessAccount.getId()
-                    )
-                    .filter(current ->
-                            !current.getId()
-                                    .equals(selectedVehicle.getId())
-                    )
-                    .ifPresent(current ->
-                            current.setPrimaryVehicle(false)
-                    );
-        }
+        vehicleRepository
+                .findByUserIdAndPrimaryVehicleTrueAndArchivedFalse(
+                        user.getId()
+                )
+                .filter(current ->
+                        !current.getId()
+                                .equals(selectedVehicle.getId())
+                )
+                .ifPresent(current ->
+                        current.setPrimaryVehicle(false)
+                );
 
         selectedVehicle.setPrimaryVehicle(true);
 
@@ -252,12 +176,12 @@ public class VehicleService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
         Vehicle vehicle =
-                findAccessibleVehicle(id, user);
+                vehicleAccess.requireActiveVehicle(id, user);
 
         boolean wasPrimary =
                 vehicle.isPrimaryVehicle();
@@ -271,25 +195,7 @@ public class VehicleService {
             return;
         }
 
-        List<Vehicle> remainingVehicles;
-
-        if (!businessContextService.isBusinessWorkspace(user)) {
-            remainingVehicles =
-                    vehicleRepository
-                            .findAllByUserIdAndArchivedFalseOrderByIdDesc(
-                                    user.getId()
-                            );
-        } else {
-            BusinessAccount businessAccount =
-                    businessContextService
-                            .requireBusinessAccount(user);
-
-            remainingVehicles =
-                    vehicleRepository
-                            .findAllByBusinessAccountIdAndArchivedFalseOrderByIdDesc(
-                                    businessAccount.getId()
-                            );
-        }
+        List<Vehicle> remainingVehicles = vehicleRepository.findAllByUserIdAndArchivedFalseOrderByIdDesc(user.getId());
 
         remainingVehicles.stream()
                 .findFirst()
@@ -297,44 +203,6 @@ public class VehicleService {
                     nextVehicle.setPrimaryVehicle(true);
                     vehicleRepository.save(nextVehicle);
                 });
-    }
-
-    private Vehicle findAccessibleVehicle(
-            Long vehicleId,
-            User user
-    ) {
-        if (!businessContextService.isBusinessWorkspace(user)) {
-            return vehicleRepository
-                    .findByIdAndUserIdAndArchivedFalse(
-                            vehicleId,
-                            user.getId()
-                    )
-                    .filter(vehicle -> vehicle.getBusinessAccount() == null)
-                    .orElseThrow(() ->
-                            vehicleNotFound(vehicleId)
-                    );
-        }
-
-        BusinessAccount businessAccount =
-                businessContextService
-                        .requireBusinessAccount(user);
-
-        return vehicleRepository
-                .findByIdAndBusinessAccountIdAndArchivedFalse(
-                        vehicleId,
-                        businessAccount.getId()
-                )
-                .orElseThrow(() ->
-                        vehicleNotFound(vehicleId)
-                );
-    }
-
-    private ResourceNotFoundException vehicleNotFound(
-            Long vehicleId
-    ) {
-        return new ResourceNotFoundException(
-                "Araç bulunamadı. ID: " + vehicleId
-        );
     }
 
     private String normalizePlate(String plate) {

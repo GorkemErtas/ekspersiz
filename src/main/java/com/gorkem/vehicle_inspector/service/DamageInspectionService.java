@@ -12,8 +12,6 @@ import com.gorkem.vehicle_inspector.mapper.DamageInspectionMapper;
 import com.gorkem.vehicle_inspector.mapper.InspectionLlmMapper;
 import com.gorkem.vehicle_inspector.mapper.InspectionReportMapper;
 import com.gorkem.vehicle_inspector.repository.DamageInspectionRepository;
-import com.gorkem.vehicle_inspector.repository.BusinessAccountRepository;
-import com.gorkem.vehicle_inspector.repository.VehicleRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.report.GeminiInspectionReportService;
 
@@ -49,10 +47,9 @@ public class DamageInspectionService {
             );
 
     private final DamageInspectionRepository inspectionRepository;
-    private final VehicleRepository vehicleRepository;
-    private final BusinessContextService businessContextService;
+    private final VehicleAccessService vehicleAccess;
+    private final UserLookup userLookup;
     private final InspectionAccessService inspectionAccessService;
-    private final BusinessAccountRepository businessAccountRepository;
     private final UserRepository userRepository;
     private final Clock clock;
     private final FileStorageService fileStorageService;
@@ -67,10 +64,9 @@ public class DamageInspectionService {
     @Autowired
     public DamageInspectionService(
             DamageInspectionRepository inspectionRepository,
-            VehicleRepository vehicleRepository,
-            BusinessContextService businessContextService,
+            VehicleAccessService vehicleAccess,
+            UserLookup userLookup,
             InspectionAccessService inspectionAccessService,
-            BusinessAccountRepository businessAccountRepository,
             UserRepository userRepository,
             Clock clock,
             FileStorageService fileStorageService,
@@ -83,12 +79,11 @@ public class DamageInspectionService {
         this.inspectionRepository =
                 inspectionRepository;
 
-        this.vehicleRepository =
-                vehicleRepository;
+        this.vehicleAccess =
+                vehicleAccess;
 
-        this.businessContextService = businessContextService;
+        this.userLookup = userLookup;
         this.inspectionAccessService = inspectionAccessService;
-        this.businessAccountRepository = businessAccountRepository;
         this.userRepository = userRepository;
         this.clock = clock;
 
@@ -113,10 +108,9 @@ public class DamageInspectionService {
 
     public DamageInspectionService(
             DamageInspectionRepository inspectionRepository,
-            VehicleRepository vehicleRepository,
-            BusinessContextService businessContextService,
+            VehicleAccessService vehicleAccess,
+            UserLookup userLookup,
             InspectionAccessService inspectionAccessService,
-            BusinessAccountRepository businessAccountRepository,
             UserRepository userRepository,
             Clock clock,
             FileStorageService fileStorageService,
@@ -125,8 +119,8 @@ public class DamageInspectionService {
             PlatformTransactionManager transactionManager,
             SubscriptionService subscriptionService
     ) {
-        this(inspectionRepository, vehicleRepository, businessContextService,
-                inspectionAccessService, businessAccountRepository, userRepository,
+        this(inspectionRepository, vehicleAccess, userLookup,
+                inspectionAccessService, userRepository,
                 clock, fileStorageService, aiAnalysisClient,
                 geminiInspectionReportService, transactionManager,
                 subscriptionService, null);
@@ -155,12 +149,12 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
         Vehicle vehicle =
-                findAccessibleVehicle(
+                vehicleAccess.requireActiveVehicle(
                         vehicleId,
                         user
                 );
@@ -230,17 +224,12 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
-        List<DamageInspection> inspections = businessContextService.findWorkspaceMembership(user)
-                .map(member -> inspectionRepository
-                        .findAllByVehicleBusinessAccountIdOrderByCreatedAtDesc(
-                                member.getBusinessAccount().getId()))
-                .orElseGet(() -> inspectionRepository
-                        .findAllByVehicleUserIdAndVehicleBusinessAccountIsNullOrderByCreatedAtDesc(
-                                user.getId()));
+        List<DamageInspection> inspections = inspectionRepository
+                .findAllByVehicleUserIdOrderByCreatedAtDesc(user.getId());
 
         return inspections.stream()
                 .map(this::buildResponse)
@@ -254,7 +243,7 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
@@ -275,7 +264,7 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
@@ -302,7 +291,7 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         User user =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
 
@@ -382,7 +371,7 @@ public class DamageInspectionService {
             MultipartFile image,
             String authenticatedEmail
     ) {
-        User user = businessContextService.requireUser(authenticatedEmail);
+        User user = userLookup.requireUser(authenticatedEmail);
         DamageInspection inspection =
                 inspectionAccessService.requireInspectionForUpdate(
                         inspectionId,
@@ -546,14 +535,13 @@ public class DamageInspectionService {
             aiAnalysisClient.requireAvailable();
             return analyzeWithReservedCredit(inspectionId,authenticatedEmail,true,vehicleRegion,null);
         }
-        User user=businessContextService.requireUser(authenticatedEmail);
+        User user=userLookup.requireUser(authenticatedEmail);
         DamageInspection initial=inspectionAccessService.requireInspection(inspectionId,user);
         if (initial.getStatus()==InspectionStatus.COMPLETED) {
             return regenerateReport(inspectionId,authenticatedEmail);
         }
         aiAnalysisClient.requireAvailable();
-        boolean company=initial.getVehicle().getBusinessAccount()!=null;
-        var reservation=creditWallets.reserve(user,company,"ANALYSIS","inspection:"+inspectionId,"inspection:"+inspectionId);
+        var reservation=creditWallets.reserve(user,"ANALYSIS","inspection:"+inspectionId,"inspection:"+inspectionId);
         if (reservation.completed()) return transactionTemplate.execute(status -> buildResponse(inspectionAccessService.requireInspection(inspectionId,user)));
         boolean completed=false;
         try {
@@ -581,7 +569,7 @@ public class DamageInspectionService {
         }
 
         User validationUser =
-                businessContextService.requireUser(
+                userLookup.requireUser(
                         authenticatedEmail
                 );
         DamageInspection currentInspection =
@@ -619,7 +607,7 @@ public class DamageInspectionService {
                         status -> {
 
                             User user =
-                                    businessContextService.requireUser(
+                                    userLookup.requireUser(
                                             authenticatedEmail
                                     );
 
@@ -754,9 +742,9 @@ public class DamageInspectionService {
     private ImageQualityResponse validateWithCredit(Long inspectionId,String email,boolean contextImage) {
         aiAnalysisClient.requireAvailable();
         if (creditWallets==null) return validateInspectionImageInternal(inspectionId,email,contextImage).quality();
-        User user=businessContextService.requireUser(email);
+        User user=userLookup.requireUser(email);
         var inspection=inspectionAccessService.requireInspection(inspectionId,user);
-        var reservation=creditWallets.reserve(user,inspection.getVehicle().getBusinessAccount()!=null,"ANALYSIS",
+        var reservation=creditWallets.reserve(user,"ANALYSIS",
                 "validation:"+inspectionId,"validation:"+inspectionId);
         try { return validateInspectionImageInternal(inspectionId,email,contextImage).quality(); }
         finally { creditWallets.release(user,reservation.token()); }
@@ -769,7 +757,7 @@ public class DamageInspectionService {
     ) {
         ImageValidationContext context = transactionTemplate.execute(
                 status -> {
-                    User user = businessContextService.requireUser(
+                    User user = userLookup.requireUser(
                             authenticatedEmail
                     );
                     DamageInspection inspection =
@@ -1053,8 +1041,7 @@ public class DamageInspectionService {
                         throw new IllegalStateException("Rapor isteğinin süresi doldu.");
                     if (creditToken!=null) {
                         creditWallets.complete(user,creditToken);
-                        inspection.grantReportAccess(inspection.getVehicle().getBusinessAccount()!=null
-                                ? ReportAccessSource.BUSINESS : ReportAccessSource.PURCHASED_CREDIT);
+                        inspection.grantReportAccess(ReportAccessSource.PURCHASED_CREDIT);
                     }
                     InspectionReport generatedReport =
                             new InspectionReport(
@@ -1252,13 +1239,12 @@ public class DamageInspectionService {
             String authenticatedEmail
     ) {
         if (creditWallets==null) return regenerateReservedReport(inspectionId,authenticatedEmail,null);
-        User user=businessContextService.requireUser(authenticatedEmail);
+        User user=userLookup.requireUser(authenticatedEmail);
         var initial=inspectionAccessService.requireInspection(inspectionId,user);
         if (initial.isReportAccessGranted() && initial.getReportStatus()==ReportStatus.COMPLETED)
             return transactionTemplate.execute(status -> buildResponse(inspectionAccessService.requireInspection(inspectionId,user)));
         if (initial.isReportAccessGranted()) return regenerateReservedReport(inspectionId,authenticatedEmail,null);
-        boolean company=initial.getVehicle().getBusinessAccount()!=null;
-        var reservation=creditWallets.reserve(user,company,"ANALYSIS","inspection:"+inspectionId,"inspection:"+inspectionId);
+        var reservation=creditWallets.reserve(user,"ANALYSIS","inspection:"+inspectionId,"inspection:"+inspectionId);
         if (reservation.completed()) return transactionTemplate.execute(status ->
                 buildResponse(inspectionAccessService.requireInspection(inspectionId, user)));
         boolean completed=reservation.completed();
@@ -1275,7 +1261,7 @@ public class DamageInspectionService {
                         status -> {
 
                             User user =
-                                    businessContextService.requireUser(
+                                    userLookup.requireUser(
                                             authenticatedEmail
                                     );
 
@@ -1477,24 +1463,6 @@ public class DamageInspectionService {
         }
     }
 
-    private Vehicle findAccessibleVehicle(Long vehicleId, User user) {
-        if (businessContextService.findWorkspaceMembership(user).isPresent()) {
-            BusinessAccount businessAccount =
-                    businessContextService.requireBusinessAccount(user);
-            return vehicleRepository.findByIdAndBusinessAccountIdAndArchivedFalse(
-                            vehicleId,
-                            businessAccount.getId()
-                    )
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Araç bulunamadı. ID: " + vehicleId));
-        }
-
-        return vehicleRepository.findByIdAndUserIdAndArchivedFalse(vehicleId, user.getId())
-                .filter(vehicle -> vehicle.getBusinessAccount() == null)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Araç bulunamadı. ID: " + vehicleId));
-    }
-
     private void validateNotProcessing(DamageInspection inspection) {
         if (creditWallets!=null && inspection.getReportStatus()==ReportStatus.PROCESSING
                 && (inspection.getReportStartedAt()==null || inspection.getReportStartedAt().isBefore(LocalDateTime.now(clock).minusMinutes(10)))) {
@@ -1527,53 +1495,15 @@ public class DamageInspectionService {
             return;
         }
 
-        BusinessAccount businessAccount = inspection.getVehicle().getBusinessAccount();
-        if (businessAccount == null) {
-            User lockedUser = userRepository.findByIdForUpdate(user.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
-            subscriptionService.validatePersonalMonthlyAnalysisLimit(
-                    lockedUser,
-                    startedAt
-            );
-
-            subscriptionService.recordPersonalAnalysisUsage(
-                    lockedUser,
-                    startedAt
-            );
-
-            inspection.setAnalysisStartedAt(
-                    startedAt
-            );
-
-            return;
-        }
-
-        BusinessAccount activeBusinessAccount =
-                businessContextService.requireBusinessAccount(user);
-
-        if (!activeBusinessAccount.getId().equals(businessAccount.getId())) {
-            throw new ResourceNotFoundException("Şirket aracı bulunamadı.");
-        }
-
-        // Serialize count and reservation across every member of the company.
-        BusinessAccount lockedBusinessAccount =
-                businessAccountRepository
-                        .findByIdForUpdate(
-                                businessAccount.getId()
-                        )
-                        .orElseThrow(
-                                () -> new ResourceNotFoundException(
-                                        "Şirket bulunamadı."
-                                )
-                        );
-
-        subscriptionService.validateBusinessMonthlyAnalysisLimit(
-                lockedBusinessAccount,
+        User lockedUser = userRepository.findByIdForUpdate(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
+        subscriptionService.validateMonthlyAnalysisLimit(
+                lockedUser,
                 startedAt
         );
 
-        subscriptionService.recordBusinessAnalysisUsage(
-                lockedBusinessAccount,
+        subscriptionService.recordAnalysisUsage(
+                lockedUser,
                 startedAt
         );
 
@@ -1631,23 +1561,8 @@ public class DamageInspectionService {
     ) {
         Vehicle vehicle = currentInspection.getVehicle();
 
-        List<DamageInspection> inspections;
-
-        if (vehicle.getBusinessAccount() == null) {
-            inspections =
-                    inspectionRepository.findPersonalInspectionsForRetention(
-                            currentInspection.getUser().getId(),
-                            InspectionStatus.PROCESSING,
-                            Pageable.unpaged()
-                    );
-        } else {
-            inspections =
-                    inspectionRepository.findBusinessInspectionsForRetention(
-                            vehicle.getBusinessAccount().getId(),
-                            InspectionStatus.PROCESSING,
-                            Pageable.unpaged()
-                    );
-        }
+        List<DamageInspection> inspections = inspectionRepository.findInspectionsForRetention(
+                vehicle.getUser().getId(), InspectionStatus.PROCESSING, Pageable.unpaged());
 
         if (inspections.size() <= MAX_STORED_INSPECTIONS) {
             return;

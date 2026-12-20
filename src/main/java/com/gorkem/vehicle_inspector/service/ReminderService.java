@@ -22,24 +22,24 @@ public class ReminderService {
     private final VehicleReminderRepository reminders;
     private final AppNotificationRepository notifications;
     private final ReminderScheduleCalculator calculator;
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final VehicleAccessService vehicleAccess;
     private final Clock clock;
 
     public ReminderService(VehicleReminderRepository reminders,
                            AppNotificationRepository notifications,
                            ReminderScheduleCalculator calculator,
-                           BusinessContextService businessContext,
+                           UserLookup userLookup,
                            VehicleAccessService vehicleAccess, Clock clock) {
         this.reminders = reminders; this.notifications = notifications;
         this.calculator = calculator;
-        this.businessContext = businessContext;
+        this.userLookup = userLookup;
         this.vehicleAccess = vehicleAccess; this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public List<ReminderResponse> list(Long vehicleId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireVehicleIncludingArchived(vehicleId, user);
         return reminders.findAllByVehicleIdOrderByCompletedAtAscDueDateAscIdDesc(vehicle.getId())
                 .stream().map(item -> toResponse(item, vehicle.getMileage())).toList();
@@ -47,7 +47,7 @@ public class ReminderService {
 
     @Transactional
     public ReminderResponse create(Long vehicleId, ReminderRequest request, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         validate(request);
         ReminderScheduleCalculator.Schedule schedule = calculator.calculate(vehicle, request);
@@ -61,7 +61,7 @@ public class ReminderService {
     @Transactional
     public ReminderResponse update(Long vehicleId, Long reminderId,
                                    ReminderRequest request, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         VehicleReminder reminder = require(reminderId, vehicle.getId());
         validate(request);
@@ -76,7 +76,7 @@ public class ReminderService {
     @Transactional
     public ReminderResponse setCompleted(Long vehicleId, Long reminderId,
                                          boolean completed, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         VehicleReminder reminder = require(reminderId, vehicle.getId());
         if (completed) reminder.complete(LocalDateTime.now(clock));
@@ -86,7 +86,7 @@ public class ReminderService {
 
     @Transactional
     public void delete(Long vehicleId, Long reminderId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         VehicleReminder reminder = require(reminderId, vehicle.getId());
         notifications.detachReminder(reminder.getId());

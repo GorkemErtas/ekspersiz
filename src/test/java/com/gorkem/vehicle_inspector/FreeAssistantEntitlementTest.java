@@ -28,7 +28,7 @@ class FreeAssistantEntitlementTest {
     private AiAssistantAccessRepository accesses;
     private AiAssistantDailyUsageRepository usages;
     private AiAssistantQuotaReservationRepository reservations;
-    private BusinessContextService context;
+    private UserLookup context;
     private SubscriptionService subscriptions;
     private JdbcTemplate jdbc;
     private AiAssistantEntitlementService entitlement;
@@ -40,7 +40,7 @@ class FreeAssistantEntitlementTest {
         accesses = mock(AiAssistantAccessRepository.class);
         usages = mock(AiAssistantDailyUsageRepository.class);
         reservations = mock(AiAssistantQuotaReservationRepository.class);
-        context = mock(BusinessContextService.class);
+        context = mock(UserLookup.class);
         subscriptions = mock(SubscriptionService.class);
         jdbc = mock(JdbcTemplate.class);
         user = new User("User", "free@example.com", "password");

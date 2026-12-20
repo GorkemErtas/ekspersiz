@@ -40,7 +40,7 @@ class AccountDeletionPrivacyPersistenceTest {
     private FileStorageService files;
     private User actor;
     private User owner;
-    private Vehicle companyVehicle;
+    private Vehicle otherVehicle;
     private Long personalVehicleId;
 
     enum RecordKind {
@@ -97,17 +97,14 @@ class AccountDeletionPrivacyPersistenceTest {
 
     @BeforeEach
     void seed() {
-        jdbc.execute("TRUNCATE users, business_accounts CASCADE");
+        jdbc.execute("TRUNCATE users CASCADE");
         reset(files);
         tx.executeWithoutResult(status -> {
             var users = app.getBean(UserRepository.class);
-            actor = users.save(new User("Former Employee", "former@example.test", "unused"));
+            actor = users.save(new User("Record Author", "former@example.test", "unused"));
             owner = users.save(new User("Owner", "owner@example.test", "unused"));
-            var business = app.getBean(BusinessAccountRepository.class).save(new BusinessAccount("Synthetic Company"));
-            // The employee has already been removed; the owner and company must remain.
-            app.getBean(BusinessMemberRepository.class).save(new BusinessMember(business, owner, BusinessRole.OWNER));
             var vehicles = app.getBean(VehicleRepository.class);
-            companyVehicle = vehicles.save(new Vehicle("TESTCOMPANY", "Brand", "Model", 2024, 1000, business));
+            otherVehicle = vehicles.save(new Vehicle("TESTOTHER", "Brand", "Model", 2024, 1000, owner));
             Vehicle personal = vehicles.save(new Vehicle("TESTPRIVATE", "Brand", "Model", 2024, 1000, actor));
             personal.setArchived(true);
             personalVehicleId = personal.getId();
@@ -118,39 +115,39 @@ class AccountDeletionPrivacyPersistenceTest {
         });
     }
 
-    private long saveCompanyRecord(RecordKind kind, User author) {
+    private long saveOtherVehicleRecord(RecordKind kind, User author) {
         return tx.execute(status -> switch (kind) {
             case INSPECTION -> {
-                var inspection = new DamageInspection(companyVehicle, author, InspectionStatus.COMPLETED);
-                inspection.setImagePath("company-detail.jpg");
+                var inspection = new DamageInspection(otherVehicle, author, InspectionStatus.COMPLETED);
+                inspection.setImagePath("other-detail.jpg");
                 yield app.getBean(DamageInspectionRepository.class).save(inspection).getId();
             }
             case MAINTENANCE -> app.getBean(MaintenanceRecordRepository.class).save(new MaintenanceRecord(
-                    companyVehicle, author, MaintenanceType.ENGINE_OIL, NOW.toLocalDate(), 1000,
-                    null, "Company history", null, null, NOW)).getId();
+                    otherVehicle, author, MaintenanceType.ENGINE_OIL, NOW.toLocalDate(), 1000,
+                    null, "OtherVehicle history", null, null, NOW)).getId();
             case REMINDER -> app.getBean(VehicleReminderRepository.class).save(new VehicleReminder(
-                    companyVehicle, author, ReminderType.CUSTOM, "Company reminder", NOW.toLocalDate(),
-                    null, "Company history", NOW)).getId();
+                    otherVehicle, author, ReminderType.CUSTOM, "OtherVehicle reminder", NOW.toLocalDate(),
+                    null, "OtherVehicle history", NOW)).getId();
             case MILEAGE -> app.getBean(VehicleMileageRecordRepository.class).save(new VehicleMileageRecord(
-                    companyVehicle, author, 900, 1000, NOW)).getId();
+                    otherVehicle, author, 900, 1000, NOW)).getId();
         });
     }
 
     @ParameterizedTest
     @EnumSource(RecordKind.class)
-    void formerEmployeeCanErasePersonalAccountWithoutErasingCompanyHistory(RecordKind kind) {
-        long record = saveCompanyRecord(kind, actor);
-        long unrelatedRecord = saveCompanyRecord(kind, owner);
+    void authorCanErasePersonalAccountWithoutErasingOtherVehicleHistory(RecordKind kind) {
+        long record = saveOtherVehicleRecord(kind, actor);
+        long unrelatedRecord = saveOtherVehicleRecord(kind, owner);
 
         deletion.deleteAccount(actor.getEmail());
 
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, actor.getId()));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM vehicles WHERE id=?", Integer.class, personalVehicleId));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + kind.table + " WHERE id=? AND "
-                + kind.author + " IS NULL AND vehicle_id=?", Integer.class, record, companyVehicle.getId()));
+                + kind.author + " IS NULL AND vehicle_id=?", Integer.class, record, otherVehicle.getId()));
         assertEquals(owner.getId(), jdbc.queryForObject("SELECT " + kind.author + " FROM " + kind.table
                 + " WHERE id=?", Long.class, unrelatedRecord));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM business_members WHERE user_id=?", Integer.class, owner.getId()));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, owner.getId()));
         verify(files).deleteStoredFile("private-detail.jpg");
         verify(files).deleteStoredFile("private-overview.jpg");
         verifyNoMoreInteractions(files);
@@ -160,19 +157,19 @@ class AccountDeletionPrivacyPersistenceTest {
                 var response = DamageInspectionMapper.toResponse(app.getBean(DamageInspectionRepository.class)
                         .findById(record).orElseThrow(), null);
                 assertNull(response.getUserId());
-                assertEquals("company-detail.jpg", response.getImagePath());
+                assertEquals("other-detail.jpg", response.getImagePath());
             } else if (kind == RecordKind.MAINTENANCE) {
                 var service = new MaintenanceService(null, null, null, null, null);
                 var response = service.toResponse(app.getBean(MaintenanceRecordRepository.class).findById(record).orElseThrow());
                 assertNull(response.createdByUserId());
                 assertEquals("Silinmiş kullanıcı", response.createdByName());
-                assertEquals("Company history", response.note());
+                assertEquals("OtherVehicle history", response.note());
             } else if (kind == RecordKind.REMINDER) {
                 var service = new ReminderService(null, null, null, null, null, Clock.systemUTC());
                 var response = service.toResponse(app.getBean(VehicleReminderRepository.class).findById(record).orElseThrow(), 1000);
                 assertNull(response.createdByUserId());
                 assertEquals("Silinmiş kullanıcı", response.createdByName());
-                assertEquals("Company history", response.note());
+                assertEquals("OtherVehicle history", response.note());
             }
         });
     }
@@ -180,8 +177,8 @@ class AccountDeletionPrivacyPersistenceTest {
     @Test
     void migrationPreservesExistingRowsAndAttribution() throws Exception {
         for (RecordKind kind : RecordKind.values()) {
-            saveCompanyRecord(kind, actor);
-            saveCompanyRecord(kind, owner);
+            saveOtherVehicleRecord(kind, actor);
+            saveOtherVehicleRecord(kind, owner);
         }
         String migration = Files.readString(Path.of(
                 "src/main/resources/db/migration/V22__preserve_company_history_on_account_deletion.sql"));
@@ -206,8 +203,8 @@ class AccountDeletionPrivacyPersistenceTest {
     }
 
     @Test
-    void rollbackKeepsAccountCompanyAttributionAndPersonalFiles() {
-        long record = saveCompanyRecord(RecordKind.INSPECTION, actor);
+    void rollbackKeepsAccountOtherVehicleAttributionAndPersonalFiles() {
+        long record = saveOtherVehicleRecord(RecordKind.INSPECTION, actor);
         assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
             deletion.deleteAccount(actor.getEmail());
             // Force the FK effects too, before deliberately rolling back.

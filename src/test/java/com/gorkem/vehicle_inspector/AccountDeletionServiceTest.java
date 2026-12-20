@@ -1,7 +1,5 @@
 package com.gorkem.vehicle_inspector;
 
-import com.gorkem.vehicle_inspector.entity.BusinessMember;
-import com.gorkem.vehicle_inspector.entity.BusinessRole;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
 import com.gorkem.vehicle_inspector.repository.*;
@@ -53,12 +51,6 @@ class AccountDeletionServiceTest {
     private BillingSubscriptionRepository billingSubscriptionRepository;
 
     @Mock
-    private BusinessInvitationRepository businessInvitationRepository;
-
-    @Mock
-    private BusinessMemberRepository businessMemberRepository;
-
-    @Mock
     private PasswordResetCodeRepository passwordResetCodeRepository;
 
     @Mock
@@ -88,8 +80,6 @@ class AccountDeletionServiceTest {
                 deviceTokenRepository,
                 analysisUsageRepository,
                 billingSubscriptionRepository,
-                businessInvitationRepository,
-                businessMemberRepository,
                 passwordResetCodeRepository,
                 aiAssistantAccessRepository,
                 aiAssistantDailyUsageRepository,
@@ -112,86 +102,12 @@ class AccountDeletionServiceTest {
     }
 
     @Test
-    void shouldRejectDeletionForBusinessOwner() {
-        User user = mockUser(1L);
-
-        BusinessMember membership =
-                mock(BusinessMember.class);
-
-        when(userRepository.findByEmail("owner@example.com"))
-                .thenReturn(Optional.of(user));
-
-        when(businessMemberRepository.findByUserId(1L))
-                .thenReturn(Optional.of(membership));
-
-        when(membership.getRole())
-                .thenReturn(BusinessRole.OWNER);
-
-        IllegalStateException exception =
-                assertThrows(
-                        IllegalStateException.class,
-                        () -> service.deleteAccount(
-                                "owner@example.com"
-                        )
-                );
-
-        assertTrue(
-                exception.getMessage()
-                        .contains("Şirket sahibi")
-        );
-
-        verify(userRepository, never()).delete(any());
-        verify(vehicleRepository, never())
-                .deleteAll(any());
-        verifyNoInteractions(aiAssistantAccessRepository, aiAssistantDailyUsageRepository,
-                aiAssistantQuotaReservationRepository);
-    }
-
-    @Test
-    void shouldRejectDeletionForBusinessMember() {
-        User user = mockUser(2L);
-
-        BusinessMember membership =
-                mock(BusinessMember.class);
-
-        when(userRepository.findByEmail("member@example.com"))
-                .thenReturn(Optional.of(user));
-
-        when(businessMemberRepository.findByUserId(2L))
-                .thenReturn(Optional.of(membership));
-
-        when(membership.getRole())
-                .thenReturn(BusinessRole.MEMBER);
-
-        IllegalStateException exception =
-                assertThrows(
-                        IllegalStateException.class,
-                        () -> service.deleteAccount(
-                                "member@example.com"
-                        )
-                );
-
-        assertTrue(
-                exception.getMessage()
-                        .contains("Şirkete bağlı")
-        );
-
-        verify(userRepository, never()).delete(any());
-        verify(vehicleRepository, never())
-                .deleteAll(any());
-        verifyNoInteractions(aiAssistantAccessRepository, aiAssistantDailyUsageRepository,
-                aiAssistantQuotaReservationRepository);
-    }
-
-    @Test
     void shouldDeletePersonalUserWithoutVehicles() {
         User user = mockUser(3L);
 
         when(userRepository.findByEmail("personal@example.com"))
                 .thenReturn(Optional.of(user));
 
-        when(businessMemberRepository.findByUserId(3L))
-                .thenReturn(Optional.empty());
 
         when(vehicleRepository.findAllByUserId(3L))
                 .thenReturn(List.of());
@@ -210,8 +126,6 @@ class AccountDeletionServiceTest {
         verify(billingSubscriptionRepository)
                 .deleteByUserId(3L);
 
-        verify(businessInvitationRepository)
-                .deleteByUserId(3L);
 
         verify(passwordResetCodeRepository)
                 .deleteByUserId(3L);

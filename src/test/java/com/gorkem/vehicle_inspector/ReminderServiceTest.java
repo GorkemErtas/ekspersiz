@@ -8,7 +8,7 @@ import com.gorkem.vehicle_inspector.entity.Vehicle;
 import com.gorkem.vehicle_inspector.entity.VehicleReminder;
 import com.gorkem.vehicle_inspector.repository.AppNotificationRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleReminderRepository;
-import com.gorkem.vehicle_inspector.service.BusinessContextService;
+import com.gorkem.vehicle_inspector.service.UserLookup;
 import com.gorkem.vehicle_inspector.service.ReminderService;
 import com.gorkem.vehicle_inspector.service.ReminderScheduleCalculator;
 import com.gorkem.vehicle_inspector.service.VehicleAccessService;
@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 class ReminderServiceTest {
     @Mock private VehicleReminderRepository reminders;
     @Mock private AppNotificationRepository notifications;
-    @Mock private BusinessContextService businessContext;
+    @Mock private UserLookup userLookup;
     @Mock private VehicleAccessService vehicleAccess;
 
     private ReminderService service;
@@ -42,7 +42,7 @@ class ReminderServiceTest {
     void setUp() {
         service = new ReminderService(reminders, notifications,
                 new ReminderScheduleCalculator(),
-                businessContext, vehicleAccess, clock);
+                userLookup, vehicleAccess, clock);
         user = mock(User.class);
         vehicle = new Vehicle("35ABC123", "Honda", "City", 2022, 100_000, user);
         ReflectionTestUtils.setField(vehicle, "id", 5L);
@@ -59,7 +59,7 @@ class ReminderServiceTest {
         VehicleReminder completed = reminder(LocalDate.of(2026, 9, 1), null);
         completed.complete(LocalDateTime.of(2026, 9, 10, 12, 0));
 
-        when(businessContext.requireUser("user@example.com")).thenReturn(user);
+        when(userLookup.requireUser("user@example.com")).thenReturn(user);
         when(vehicleAccess.requireVehicleIncludingArchived(5L, user)).thenReturn(vehicle);
         when(reminders.findAllByVehicleIdOrderByCompletedAtAscDueDateAscIdDesc(5L))
                 .thenReturn(List.of(overdueDate, dueSoonDate, dueSoonMileage, upcoming, completed));
@@ -76,7 +76,7 @@ class ReminderServiceTest {
     void deleteShouldDetachHistoricalNotificationsBeforeDeletingReminder() {
         VehicleReminder reminder = reminder(LocalDate.of(2026, 10, 1), null);
         ReflectionTestUtils.setField(reminder, "id", 7L);
-        when(businessContext.requireUser("user@example.com")).thenReturn(user);
+        when(userLookup.requireUser("user@example.com")).thenReturn(user);
         when(vehicleAccess.requireActiveVehicle(5L, user)).thenReturn(vehicle);
         when(reminders.findByIdAndVehicleId(7L, 5L)).thenReturn(java.util.Optional.of(reminder));
 
@@ -91,7 +91,7 @@ class ReminderServiceTest {
     void createShouldPersistCalculatedInspectionDueDateAndItsSource() {
         when(user.getId()).thenReturn(1L);
         when(user.getFullName()).thenReturn("Test User");
-        when(businessContext.requireUser("user@example.com"))
+        when(userLookup.requireUser("user@example.com"))
                 .thenReturn(user);
         when(vehicleAccess.requireActiveVehicle(5L, user))
                 .thenReturn(vehicle);

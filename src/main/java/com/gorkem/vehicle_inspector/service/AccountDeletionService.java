@@ -1,7 +1,5 @@
 package com.gorkem.vehicle_inspector.service;
 
-import com.gorkem.vehicle_inspector.entity.BusinessMember;
-import com.gorkem.vehicle_inspector.entity.BusinessRole;
 import com.gorkem.vehicle_inspector.entity.DamageInspection;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.entity.Vehicle;
@@ -29,8 +27,6 @@ public class AccountDeletionService {
     private final DeviceTokenRepository deviceTokenRepository;
     private final AnalysisUsageRepository analysisUsageRepository;
     private final BillingSubscriptionRepository billingSubscriptionRepository;
-    private final BusinessInvitationRepository businessInvitationRepository;
-    private final BusinessMemberRepository businessMemberRepository;
     private final PasswordResetCodeRepository passwordResetCodeRepository;
     private final AiAssistantAccessRepository aiAssistantAccessRepository;
     private final AiAssistantDailyUsageRepository aiAssistantDailyUsageRepository;
@@ -48,8 +44,6 @@ public class AccountDeletionService {
             DeviceTokenRepository deviceTokenRepository,
             AnalysisUsageRepository analysisUsageRepository,
             BillingSubscriptionRepository billingSubscriptionRepository,
-            BusinessInvitationRepository businessInvitationRepository,
-            BusinessMemberRepository businessMemberRepository,
             PasswordResetCodeRepository passwordResetCodeRepository,
             AiAssistantAccessRepository aiAssistantAccessRepository,
             AiAssistantDailyUsageRepository aiAssistantDailyUsageRepository,
@@ -66,8 +60,6 @@ public class AccountDeletionService {
         this.deviceTokenRepository = deviceTokenRepository;
         this.analysisUsageRepository = analysisUsageRepository;
         this.billingSubscriptionRepository = billingSubscriptionRepository;
-        this.businessInvitationRepository = businessInvitationRepository;
-        this.businessMemberRepository = businessMemberRepository;
         this.passwordResetCodeRepository = passwordResetCodeRepository;
         this.aiAssistantAccessRepository = aiAssistantAccessRepository;
         this.aiAssistantDailyUsageRepository = aiAssistantDailyUsageRepository;
@@ -78,7 +70,7 @@ public class AccountDeletionService {
     @Transactional
     public void deleteAccount(String authenticatedEmail) {
         User user = userRepository
-                .findByEmail(normalizeEmail(authenticatedEmail))
+                .findByEmail(UserLookup.normalizeEmail(authenticatedEmail))
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Kullanıcı bulunamadı."
@@ -87,25 +79,7 @@ public class AccountDeletionService {
 
         Long userId = user.getId();
 
-        BusinessMember membership = businessMemberRepository
-                .findByUserId(userId)
-                .orElse(null);
-
-        if (membership != null) {
-            throw new IllegalStateException(
-                    membership.getRole() == BusinessRole.OWNER
-                            ? "Şirket sahibi hesabı doğrudan silinemez. "
-                              + "Önce şirket hesabını kapatmanız veya sahipliği devretmeniz gerekir."
-                            : "Şirkete bağlı hesap doğrudan silinemez. "
-                              + "Hesabınızı silmeden önce şirket üyeliğinizin kaldırılması gerekir."
-            );
-        }
-
-        /*
-         * Yalnızca kullanıcıya ait kişisel araçları sil.
-         * Business araçları BusinessAccount'a bağlıdır ve korunur.
-         */
-        List<Vehicle> personalVehicles =
+        List<Vehicle> vehicles =
                 vehicleRepository.findAllByUserId(userId);
 
         Set<String> imagePaths = new LinkedHashSet<>();
@@ -115,7 +89,7 @@ public class AccountDeletionService {
          */
         notificationRepository.deleteAllByUserId(userId);
 
-        for (Vehicle vehicle : personalVehicles) {
+        for (Vehicle vehicle : vehicles) {
             Long vehicleId = vehicle.getId();
 
             List<DamageInspection> inspections =
@@ -143,7 +117,7 @@ public class AccountDeletionService {
             damageInspectionRepository.deleteAllByVehicleId(vehicleId);
         }
 
-        vehicleRepository.deleteAll(personalVehicles);
+        vehicleRepository.deleteAll(vehicles);
 
         /*
          * Kullanıcıya doğrudan bağlı kişisel kayıtlar.
@@ -151,7 +125,6 @@ public class AccountDeletionService {
         deviceTokenRepository.deleteAllByUserId(userId);
         analysisUsageRepository.deleteAllByUserId(userId);
         billingSubscriptionRepository.deleteByUserId(userId);
-        businessInvitationRepository.deleteByUserId(userId);
         passwordResetCodeRepository.deleteByUserId(userId);
 
         /*
@@ -208,9 +181,5 @@ public class AccountDeletionService {
              * dosya temizleme hatası hesabı geri getirmemeli.
              */
         }
-    }
-
-    private String normalizeEmail(String email) {
-        return email.trim().toLowerCase();
     }
 }

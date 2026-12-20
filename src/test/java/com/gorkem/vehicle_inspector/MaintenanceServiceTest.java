@@ -6,7 +6,7 @@ import com.gorkem.vehicle_inspector.entity.MaintenanceType;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.entity.Vehicle;
 import com.gorkem.vehicle_inspector.repository.MaintenanceRecordRepository;
-import com.gorkem.vehicle_inspector.service.BusinessContextService;
+import com.gorkem.vehicle_inspector.service.UserLookup;
 import com.gorkem.vehicle_inspector.service.MaintenanceService;
 import com.gorkem.vehicle_inspector.service.ReminderScheduleCalculator;
 import com.gorkem.vehicle_inspector.service.VehicleAccessService;
@@ -28,7 +28,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class MaintenanceServiceTest {
     @Mock private MaintenanceRecordRepository records;
-    @Mock private BusinessContextService businessContext;
+    @Mock private UserLookup userLookup;
     @Mock private VehicleAccessService vehicleAccess;
 
     private MaintenanceService service;
@@ -37,7 +37,7 @@ class MaintenanceServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new MaintenanceService(records, businessContext, vehicleAccess,
+        service = new MaintenanceService(records, userLookup, vehicleAccess,
                 new ReminderScheduleCalculator(),
                 Clock.fixed(Instant.parse("2026-09-16T09:00:00Z"), ZoneOffset.UTC));
         user = mock(User.class);
@@ -51,7 +51,7 @@ class MaintenanceServiceTest {
     void createShouldStoreVehicleCreatorAndRecommendations() {
         MaintenanceRequest request = request(LocalDate.of(2026, 9, 1), 50_000,
                 LocalDate.of(2027, 9, 1), 60_000);
-        when(businessContext.requireUser("user@example.com")).thenReturn(user);
+        when(userLookup.requireUser("user@example.com")).thenReturn(user);
         when(vehicleAccess.requireActiveVehicle(5L, user)).thenReturn(vehicle);
         when(records.save(any())).thenAnswer(call -> call.getArgument(0));
 
@@ -67,7 +67,7 @@ class MaintenanceServiceTest {
 
     @Test
     void listShouldAllowArchivedVehicleHistoryReads() {
-        when(businessContext.requireUser("user@example.com")).thenReturn(user);
+        when(userLookup.requireUser("user@example.com")).thenReturn(user);
         when(vehicleAccess.requireVehicleIncludingArchived(5L, user)).thenReturn(vehicle);
         when(records.findAllByVehicleIdOrderByMaintenanceDateDescIdDesc(5L))
                 .thenReturn(List.of());
@@ -78,7 +78,7 @@ class MaintenanceServiceTest {
 
     @Test
     void createShouldRejectRecommendationBeforeMaintenanceValue() {
-        when(businessContext.requireUser("user@example.com")).thenReturn(user);
+        when(userLookup.requireUser("user@example.com")).thenReturn(user);
         when(vehicleAccess.requireActiveVehicle(5L, user)).thenReturn(vehicle);
         MaintenanceRequest request = request(LocalDate.of(2026, 9, 1), 50_000,
                 LocalDate.of(2026, 8, 1), 49_999);

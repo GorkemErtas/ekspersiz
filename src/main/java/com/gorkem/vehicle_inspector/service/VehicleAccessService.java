@@ -10,11 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class VehicleAccessService {
     private final VehicleRepository vehicles;
-    private final BusinessContextService businessContext;
 
-    public VehicleAccessService(VehicleRepository vehicles, BusinessContextService businessContext) {
+    public VehicleAccessService(VehicleRepository vehicles) {
         this.vehicles = vehicles;
-        this.businessContext = businessContext;
     }
 
     @Transactional(readOnly = true)
@@ -30,18 +28,9 @@ public class VehicleAccessService {
     }
 
     private Vehicle find(Long vehicleId, User user, boolean includeArchived) {
-        if (businessContext.findWorkspaceMembership(user).isPresent()) {
-            var business = businessContext.requireBusinessAccount(user);
-            return (includeArchived
-                    ? vehicles.findByIdAndBusinessAccountId(vehicleId, business.getId())
-                    : vehicles.findByIdAndBusinessAccountIdAndArchivedFalse(vehicleId, business.getId()))
-                    .orElseThrow(() -> notFound(vehicleId));
-        }
-
         return (includeArchived
                 ? vehicles.findByIdAndUserId(vehicleId, user.getId())
                 : vehicles.findByIdAndUserIdAndArchivedFalse(vehicleId, user.getId()))
-                .filter(vehicle -> vehicle.getBusinessAccount() == null)
                 .orElseThrow(() -> notFound(vehicleId));
     }
 

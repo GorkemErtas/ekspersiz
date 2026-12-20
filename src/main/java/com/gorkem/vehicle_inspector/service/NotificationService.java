@@ -16,35 +16,34 @@ import java.util.List;
 @Service
 public class NotificationService {
     private final AppNotificationRepository notifications;
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final Clock clock;
 
     public NotificationService(AppNotificationRepository notifications,
-                               BusinessContextService businessContext, Clock clock) {
+                               UserLookup userLookup, Clock clock) {
         this.notifications = notifications;
-        this.businessContext = businessContext;
+        this.userLookup = userLookup;
         this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public List<NotificationResponse> list(String email, boolean unreadOnly) {
-        User user = businessContext.requireUser(email);
-        var workspace = businessContext.workspace(user);
-        List<AppNotification> result = notifications.findVisible(user.getId(), workspace.businessId(), unreadOnly,
+        User user = userLookup.requireUser(email);
+        List<AppNotification> result = notifications.findVisible(user.getId(), unreadOnly,
                 org.springframework.data.domain.PageRequest.of(0, 100));
         return result.stream().map(this::toResponse).toList();
     }
 
     @Transactional(readOnly = true)
     public UnreadCountResponse unreadCount(String email) {
-        User user = businessContext.requireUser(email);
-        return new UnreadCountResponse(notifications.countVisibleUnread(user.getId(), businessContext.workspace(user).businessId()));
+        User user = userLookup.requireUser(email);
+        return new UnreadCountResponse(notifications.countVisibleUnread(user.getId()));
     }
 
     @Transactional
     public NotificationResponse markRead(Long id, String email) {
-        User user = businessContext.requireUser(email);
-        AppNotification notification = notifications.findVisibleById(id, user.getId(), businessContext.workspace(user).businessId())
+        User user = userLookup.requireUser(email);
+        AppNotification notification = notifications.findVisibleById(id, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Bildirim bulunamadı."));
         notification.markRead(LocalDateTime.now(clock));
         return toResponse(notifications.save(notification));
@@ -52,8 +51,8 @@ public class NotificationService {
 
     @Transactional
     public void markAllRead(String email) {
-        User user = businessContext.requireUser(email);
-        notifications.markVisibleRead(user.getId(), businessContext.workspace(user).businessId(), LocalDateTime.now(clock));
+        User user = userLookup.requireUser(email);
+        notifications.markVisibleRead(user.getId(), LocalDateTime.now(clock));
     }
 
     private NotificationResponse toResponse(AppNotification notification) {

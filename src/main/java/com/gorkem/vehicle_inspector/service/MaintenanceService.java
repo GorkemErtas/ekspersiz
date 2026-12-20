@@ -15,22 +15,22 @@ import java.util.List;
 @Service
 public class MaintenanceService {
     private final MaintenanceRecordRepository records;
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final VehicleAccessService vehicleAccess;
     private final ReminderScheduleCalculator calculator;
     private final Clock clock;
 
     public MaintenanceService(MaintenanceRecordRepository records,
-                              BusinessContextService businessContext,
+                              UserLookup userLookup,
                               VehicleAccessService vehicleAccess,
                               ReminderScheduleCalculator calculator, Clock clock) {
-        this.records = records; this.businessContext = businessContext;
+        this.records = records; this.userLookup = userLookup;
         this.vehicleAccess = vehicleAccess; this.calculator = calculator; this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public List<MaintenanceResponse> list(Long vehicleId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireVehicleIncludingArchived(vehicleId, user);
         return records.findAllByVehicleIdOrderByMaintenanceDateDescIdDesc(vehicle.getId())
                 .stream().map(this::toResponse).toList();
@@ -38,7 +38,7 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceResponse create(Long vehicleId, MaintenanceRequest request, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         validate(request);
         ReminderScheduleCalculator.MaintenanceSchedule schedule =
@@ -53,7 +53,7 @@ public class MaintenanceService {
     @Transactional
     public MaintenanceResponse update(Long vehicleId, Long recordId,
                                       MaintenanceRequest request, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         MaintenanceRecord record = records.findByIdAndVehicleId(recordId, vehicle.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Bakım kaydı bulunamadı."));
@@ -68,7 +68,7 @@ public class MaintenanceService {
 
     @Transactional
     public void delete(Long vehicleId, Long recordId, String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         Vehicle vehicle = vehicleAccess.requireActiveVehicle(vehicleId, user);
         MaintenanceRecord record = records.findByIdAndVehicleId(recordId, vehicle.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Bakım kaydı bulunamadı."));

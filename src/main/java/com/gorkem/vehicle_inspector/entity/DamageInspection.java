@@ -27,7 +27,7 @@ public class DamageInspection {
     )
     private Vehicle vehicle;
 
-    // Historical company records survive deletion of their creator's personal account.
+    // Creator attribution is optional. Access follows the vehicle owner.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "user_id",

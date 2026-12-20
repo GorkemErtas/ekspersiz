@@ -5,7 +5,6 @@ import com.gorkem.vehicle_inspector.client.GooglePlacesClient;
 import com.gorkem.vehicle_inspector.dto.llm.NearbyServiceSearchResult;
 import com.gorkem.vehicle_inspector.dto.request.RegisterRequest;
 import com.gorkem.vehicle_inspector.dto.request.VerifyEmailRequest;
-import com.gorkem.vehicle_inspector.dto.response.AiAnalysisResponse;
 import com.gorkem.vehicle_inspector.dto.response.ImageQualityResponse;
 import com.gorkem.vehicle_inspector.entity.*;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
@@ -60,8 +59,6 @@ class InspectionPersistenceTest {
     private VehicleRepository vehicles;
     private UserRepository users;
     private PendingRegistrationRepository pendingRegistrations;
-    private BusinessAccountRepository businesses;
-    private BusinessMemberRepository members;
     private DamageInspectionService service;
     private SubscriptionService subscriptions;
     private RegistrationService registrationService;
@@ -75,7 +72,6 @@ class InspectionPersistenceTest {
     private User owner;
     private User member;
     private User personal;
-    private BusinessAccount business;
     private Vehicle firstVehicle;
     private Vehicle secondVehicle;
     private AnalysisUsageRepository usages;
@@ -98,8 +94,6 @@ class InspectionPersistenceTest {
         vehicles = app.getBean(VehicleRepository.class);
         users = app.getBean(UserRepository.class);
         pendingRegistrations = app.getBean(PendingRegistrationRepository.class);
-        businesses = app.getBean(BusinessAccountRepository.class);
-        members = app.getBean(BusinessMemberRepository.class);
         service = app.getBean(DamageInspectionService.class);
         subscriptions = app.getBean(SubscriptionService.class);
         registrationService = app.getBean(RegistrationService.class);
@@ -130,19 +124,16 @@ class InspectionPersistenceTest {
                 app.getBean(GeminiNearbyServiceSearchService.class), app.getBean(GooglePlacesClient.class));
         when(ai.validateImage(any(), anyString())).thenReturn(
                 new ImageQualityResponse(true, "SUITABLE", "Fotoğraf analiz için uygun."));
-        jdbc.execute("TRUNCATE TABLE pending_registrations, users, business_accounts RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE TABLE pending_registrations, users RESTART IDENTITY CASCADE");
         tx.executeWithoutResult(status -> {
             owner = users.save(new User("Owner", "owner@example.com", "hash"));
-            owner.setSubscriptionPlan(SubscriptionPlan.BUSINESS);
+            owner.setSubscriptionPlan(SubscriptionPlan.PRO);
             owner.setSubscriptionStartedAt(NOW.minusDays(1));
             owner.setSubscriptionExpiresAt(NOW.plusDays(29));
             member = users.save(new User("Member", "member@example.com", "hash"));
             personal = users.save(new User("Personal", "personal@example.com", "hash"));
-            business = businesses.save(new BusinessAccount("Test Company"));
-            members.save(new BusinessMember(business, owner, BusinessRole.OWNER));
-            members.save(new BusinessMember(business, member, BusinessRole.MEMBER));
-            firstVehicle = vehicles.save(new Vehicle("35TEST01", "Brand", "Model", 2022, 1000, business));
-            secondVehicle = vehicles.save(new Vehicle("35TEST02", "Brand", "Model", 2022, 1000, business));
+            firstVehicle = vehicles.save(new Vehicle("35TEST01", "Brand", "Model", 2022, 1000, owner));
+            secondVehicle = vehicles.save(new Vehicle("35TEST02", "Brand", "Model", 2022, 1000, owner));
         });
         when(storage.resolveStoredFile(anyString())).thenReturn(Path.of("test.jpg"));
         when(passwordEncoder.encode(anyString()))
@@ -184,56 +175,28 @@ class InspectionPersistenceTest {
         assertTrue(pendingRegistrations.findByEmail("pending@example.com").isEmpty());
     }
 
-    private record BillingFixture(BillingService billing, BusinessAccountService business,
+    private record BillingFixture(BillingService billing,
                                   com.gorkem.vehicle_inspector.client.RevenueCatClient provider) {}
 
     private BillingFixture billingFixture(boolean sandbox) {
         var testers = new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(sandbox ? personal.getBillingCustomerId() : "");
-        var policy = new com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy(jdbc,testers,CLOCK);
         var plans = new SubscriptionService(usages,vehicles,CLOCK);
-        org.springframework.test.util.ReflectionTestUtils.setField(plans,"businessBilling",policy);
         var provider = mock(com.gorkem.vehicle_inspector.client.RevenueCatClient.class);
         var billing = new BillingService(users,app.getBean(BillingSubscriptionRepository.class),
                 app.getBean(BillingWebhookEventRepository.class),plans,provider,
                 new com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier("verified-hook","",CLOCK),
                 new com.fasterxml.jackson.databind.ObjectMapper(),CLOCK);
-        org.springframework.test.util.ReflectionTestUtils.setField(billing,"businessBilling",policy);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"sandboxPolicy",testers);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"billingJdbc",jdbc);
         BillingTestSupport.persistence(billing,app.getBean(PlatformTransactionManager.class),jdbc);
-        var business = new BusinessAccountService(businesses,members,users,plans);
-        org.springframework.test.util.ReflectionTestUtils.setField(business,"businessBilling",policy);
-        return new BillingFixture(billing,business,provider);
+        return new BillingFixture(billing,provider);
     }
 
-    private com.gorkem.vehicle_inspector.client.RevenueCatCustomer businessReceipt(boolean sandbox) {
+    private com.gorkem.vehicle_inspector.client.RevenueCatCustomer planReceipt(boolean sandbox) {
         return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(
-                new com.gorkem.vehicle_inspector.client.RevenueCatSubscription("eksper_business_monthly:monthly",
+                new com.gorkem.vehicle_inspector.client.RevenueCatSubscription("eksper_pro_monthly:monthly",
                         CLOCK.instant(),CLOCK.instant().plusSeconds(3600),null,true,false,false,sandbox,"play_store")),
                 List.of(),null,personal.getBillingCustomerId(),CLOCK.instant().plusSeconds(5));
-    }
-
-    @Test void verifiedSandboxSyncAndConcurrentCompanyConsentCreateOnlyOneIsolatedCompany() throws Exception {
-        var fixture = billingFixture(true);
-        when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(businessReceipt(true));
-        var status = fixture.billing().sync(personal.getEmail()).status();
-        assertEquals(SubscriptionPlan.BUSINESS,status.currentPlan());
-        assertTrue(status.sandbox());
-        assertTrue(members.findByUserId(personal.getId()).isEmpty());
-        var pool = Executors.newFixedThreadPool(2); var gate = new CountDownLatch(1);
-        try {
-            List<Future<Boolean>> jobs = new java.util.ArrayList<>();
-            for(int i=0;i<2;i++) jobs.add(pool.submit(() -> { gate.await(); try {
-                tx.execute(s -> fixture.business().create(personal.getEmail(),
-                        new com.gorkem.vehicle_inspector.dto.request.CreateBusinessAccountRequest("Isolated company")));
-                return true;
-            } catch (IllegalStateException duplicate) { return false; } }));
-            gate.countDown(); int created=0;
-            for(var job:jobs) if(job.get(10,TimeUnit.SECONDS)) created++;
-            assertEquals(1,created);
-            assertTrue(members.findByUserId(personal.getId()).orElseThrow().getBusinessAccount().isSandbox());
-            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM business_accounts WHERE company_name='Isolated company'",Integer.class));
-        } finally { pool.shutdownNow(); }
     }
 
     @Test void concurrentSyncReturnsPendingAndLaterRefreshCanApplyExpiry() throws Exception {
@@ -241,7 +204,7 @@ class InspectionPersistenceTest {
         var firstProvider = new CountDownLatch(1); var releaseProvider = new CountDownLatch(1);
         var secondStarted = new CountDownLatch(1); var calls = new java.util.concurrent.atomic.AtomicInteger();
         when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenAnswer(i -> {
-            if(calls.incrementAndGet()==1) { firstProvider.countDown(); assertTrue(releaseProvider.await(5,TimeUnit.SECONDS)); return businessReceipt(false); }
+            if(calls.incrementAndGet()==1) { firstProvider.countDown(); assertTrue(releaseProvider.await(5,TimeUnit.SECONDS)); return planReceipt(false); }
             return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),List.of(),null,null,CLOCK.instant().plusSeconds(10));
         });
         var pool=Executors.newFixedThreadPool(2);
@@ -261,9 +224,9 @@ class InspectionPersistenceTest {
 
     @Test void concurrentDuplicateWebhookCommitsOnlyOneVerifiedSubscriptionEvent() throws Exception {
         var fixture=billingFixture(true);
-        when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(businessReceipt(true));
+        when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(planReceipt(false));
         String event="""
-                {"event":{"id":"duplicate-business","type":"RENEWAL","environment":"SANDBOX","app_user_id":"%s"}}
+                {"event":{"id":"duplicate-pro","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s"}}
                 """.formatted(personal.getBillingCustomerId());
         var pool=Executors.newFixedThreadPool(2); var gate=new CountDownLatch(1);
         try {
@@ -273,8 +236,8 @@ class InspectionPersistenceTest {
             }));
             gate.countDown(); for(var job:jobs) job.get(10,TimeUnit.SECONDS);
             verify(fixture.provider(),times(1)).getCustomer(personal.getBillingCustomerId());
-            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM billing_webhook_events WHERE provider_event_id='duplicate-business'",Integer.class));
-            assertEquals(SubscriptionPlan.BUSINESS,users.findById(personal.getId()).orElseThrow().getSubscriptionPlan());
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM billing_webhook_events WHERE provider_event_id='duplicate-pro'",Integer.class));
+            assertEquals(SubscriptionPlan.PRO,users.findById(personal.getId()).orElseThrow().getSubscriptionPlan());
         } finally { pool.shutdownNow(); }
     }
 
@@ -401,7 +364,7 @@ class InspectionPersistenceTest {
 
         List<DamageInspection> remaining =
                 inspections
-                        .findAllByVehicleUserIdAndVehicleBusinessAccountIsNullOrderByCreatedAtDesc(
+                        .findAllByVehicleUserIdOrderByCreatedAtDesc(
                                 personal.getId()
                         );
 
@@ -423,7 +386,7 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void businessAccountKeepsLatestTwentyFinishedInspectionsAndPreservesProcessing() {
+    void individualAccountKeepsLatestTwentyFinishedInspectionsAndPreservesProcessing() {
         Long processingId =
                 tx.execute(status -> {
                     for (int i = 0; i < 20; i++) {
@@ -457,13 +420,13 @@ class InspectionPersistenceTest {
 
         service.analyzeInspection(
                 newestId,
-                member.getEmail()
+                owner.getEmail()
         );
 
         List<DamageInspection> remaining =
                 inspections
-                        .findAllByVehicleBusinessAccountIdOrderByCreatedAtDesc(
-                                business.getId()
+                        .findAllByVehicleUserIdOrderByCreatedAtDesc(
+                                owner.getId()
                         );
 
         assertEquals(
@@ -500,7 +463,7 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void memberCreatesAndSharesInspectionWhileCreatorRemainsOwnerAfterAnalysisAndReportRetry() {
+    void creatorIsPreservedAfterAnalysisAndReportRetry() {
         var created = service.createInspection(
                 firstVehicle.getId(),
                 "İzmir",
@@ -515,13 +478,13 @@ class InspectionPersistenceTest {
             pair.setContextImagePath("overview.jpg");
         });
 
-        assertEquals(owner.getId(), service.getMyInspectionById(created.getId(), member.getEmail()).getUserId());
+        assertEquals(owner.getId(), service.getMyInspectionById(created.getId(), owner.getEmail()).getUserId());
 
         assertEquals(
                 owner.getId(),
                 service.analyzeInspection(
                         created.getId(),
-                        member.getEmail()
+                        owner.getEmail()
                 ).getUserId()
         );
 
@@ -529,14 +492,14 @@ class InspectionPersistenceTest {
                 ReportStatus.COMPLETED,
                 service.regenerateReport(
                         created.getId(),
-                        member.getEmail()
+                        owner.getEmail()
                 ).getReportStatus()
         );
 
         assertEquals(
                 1L,
-                usages.countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        business.getId(),
+                usages.countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                        owner.getId(),
                         START,
                         START.plusDays(1)
                 )
@@ -550,7 +513,7 @@ class InspectionPersistenceTest {
 
         assertEquals(
                 1,
-                service.getMyInspections(member.getEmail()).size()
+                service.getMyInspections(owner.getEmail()).size()
         );
 
         assertThrows(
@@ -560,7 +523,7 @@ class InspectionPersistenceTest {
                         "İzmir",
                         38.4,
                         27.1,
-                        member.getEmail()
+                        owner.getEmail()
                 )
         );
 
@@ -572,38 +535,9 @@ class InspectionPersistenceTest {
                 )
         );
 
-        tx.executeWithoutResult(status ->
-                members.delete(
-                        members.findByUserId(owner.getId())
-                                .orElseThrow()
-                )
-        );
-
-        assertThrows(
-                ResourceNotFoundException.class,
-                () -> service.getMyInspectionById(
-                        created.getId(),
-                        owner.getEmail()
-                )
-        );
-
-        assertThrows(com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException.class,
+        assertThrows(ResourceNotFoundException.class,
                 () -> service.getMyInspectionById(created.getId(), member.getEmail()));
         assertTrue(inspections.existsById(created.getId()));
-    }
-
-    @Test
-    void personalHistoryAndCompanyHistoryStaySeparateAfterJoiningCompany() {
-        Long personalInspectionId = tx.execute(status -> {
-            Vehicle vehicle = vehicles.save(new Vehicle("35PERSONAL", "Brand", "Model", 2022, 0, member));
-            return saveInspection(vehicle, member, NOW, InspectionStatus.COMPLETED).getId();
-        });
-        assertTrue(service.getMyInspections(member.getEmail()).isEmpty());
-        assertThrows(ResourceNotFoundException.class,
-                () -> service.getMyInspectionById(personalInspectionId, member.getEmail()));
-        tx.executeWithoutResult(status -> members.delete(members.findByUserId(member.getId()).orElseThrow()));
-        assertEquals(1, service.getMyInspections(member.getEmail()).size());
-        assertEquals(member.getId(), service.getMyInspectionById(personalInspectionId, member.getEmail()).getUserId());
     }
 
     @Test
@@ -656,33 +590,12 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void employeeQueryExcludesOwnerAndMembershipCanBeRemovedSafely() {
-        List<BusinessMember> employees =
-                members.findAllByBusinessAccountIdAndRoleOrderByUserFullNameAsc(
-                        business.getId(),
-                        BusinessRole.MEMBER
-                );
-
-        assertEquals(1, employees.size());
-        assertEquals(member.getId(), employees.getFirst().getUser().getId());
-        assertEquals("Member", employees.getFirst().getUser().getFullName());
-
-        members.delete(employees.getFirst());
-
-        assertFalse(members.existsByUserId(member.getId()));
-        assertEquals(2L, vehicles.countByBusinessAccountIdAndArchivedFalse(
-                business.getId()
-        ));
-        assertTrue(members.existsByUserId(owner.getId()));
-    }
-
-    @Test
-    void twoMembersCannotConsumeTheLastCompanySlotTogether() throws Exception {
+    void parallelRequestsCannotConsumeTheLastAnalysisTogether() throws Exception {
         Long[] ids = tx.execute(status -> {
-            for (int i = 0; i < 99; i++) {
+            for (int i = 0; i < 9; i++) {
                 usages.save(
-                        AnalysisUsage.business(
-                                business,
+                        AnalysisUsage.forUser(
+                                owner,
                                 NOW
                         )
                 );
@@ -702,25 +615,25 @@ class InspectionPersistenceTest {
                 assertTrue(releaseFirst.await(10, TimeUnit.SECONDS));
             }
             return null;
-        }).when(subscriptions).validateBusinessMonthlyAnalysisLimit(any(), any());
+        }).when(subscriptions).validateMonthlyAnalysisLimit(any(), any());
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<?> firstRequest = executor.submit(() -> service.analyzeInspection(ids[0], owner.getEmail()));
             assertTrue(firstValidated.await(10, TimeUnit.SECONDS));
-            Future<?> secondRequest = executor.submit(() -> service.analyzeInspection(ids[1], member.getEmail()));
+            Future<?> secondRequest = executor.submit(() -> service.analyzeInspection(ids[1], owner.getEmail()));
             assertThrows(TimeoutException.class, () -> secondRequest.get(300, TimeUnit.MILLISECONDS));
             releaseFirst.countDown();
             firstRequest.get(10, TimeUnit.SECONDS);
             ExecutionException failure = assertThrows(ExecutionException.class,
                     () -> secondRequest.get(10, TimeUnit.SECONDS));
             assertInstanceOf(IllegalStateException.class, failure.getCause());
-            assertTrue(failure.getCause().getMessage().contains("100"));
+            assertTrue(failure.getCause().getMessage().contains("10"));
             assertEquals(
-                    100L,
+                    10L,
                     usages
-                            .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                    business.getId(),
+                            .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
+                                    owner.getId(),
                                     START,
                                     START.plusDays(1)
                             )
@@ -735,7 +648,7 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void secondMemberCannotStartSameInspectionWhileAnalysisIsRunning() throws Exception {
+    void secondRequestCannotStartSameInspectionWhileAnalysisIsRunning() throws Exception {
         Long id = tx.execute(status -> saveInspection(firstVehicle, owner, null, InspectionStatus.PENDING).getId());
         CountDownLatch analyzing = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
@@ -748,7 +661,7 @@ class InspectionPersistenceTest {
         try {
             Future<?> request = executor.submit(() -> service.analyzeInspection(id, owner.getEmail()));
             assertTrue(analyzing.await(10, TimeUnit.SECONDS));
-            assertThrows(IllegalStateException.class, () -> service.analyzeInspection(id, member.getEmail()));
+            assertThrows(IllegalStateException.class, () -> service.analyzeInspection(id, owner.getEmail()));
             finish.countDown();
             request.get(10, TimeUnit.SECONDS);
             verify(ai, times(1)).analyze(any(), any(), any());
@@ -760,7 +673,7 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void nearbyServicesUseCompanyAccessAndLoadDataBeforeExternalCalls() {
+    void nearbyServicesUseVehicleAccessAndLoadDataBeforeExternalCalls() {
         Long id = tx.execute(status -> saveInspection(firstVehicle, owner, NOW, InspectionStatus.COMPLETED).getId());
         GeminiNearbyServiceSearchService search = app.getBean(GeminiNearbyServiceSearchService.class);
         GooglePlacesClient places = app.getBean(GooglePlacesClient.class);
@@ -775,7 +688,7 @@ class InspectionPersistenceTest {
         NearbyServiceService nearby = app.getBean(NearbyServiceService.class);
         assertThrows(ResourceNotFoundException.class, () -> nearby.getNearbyServices(id, personal.getEmail()));
         verifyNoInteractions(search, places);
-        assertTrue(nearby.getNearbyServices(id, member.getEmail()).isEmpty());
+        assertTrue(nearby.getNearbyServices(id, owner.getEmail()).isEmpty());
         verify(search).generateSearchQueries(any());
         verify(places).search("repair service", 38.4, 27.1, 10_000);
     }
@@ -803,56 +716,40 @@ class InspectionPersistenceTest {
         });
     }
 
-    @AfterEach void clearWorkspaceRequest() {
-        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-    }
-
     @Test
-    void companyMemberCanReadOwnPersonalHistoryAndImagesWithoutSeeingCompanyRecords() {
+    void userCanOnlyReadOwnVehicleHistoryAndImages() {
         Long personalId = tx.execute(status -> {
             var own = vehicles.save(new Vehicle("PERSONAL-MEMBER", "Brand", "Own", 2024, 1000, member));
             return saveInspection(own, member, NOW, InspectionStatus.COMPLETED).getId();
         });
         Long sharedId = tx.execute(status -> saveInspection(firstVehicle, owner, NOW, InspectionStatus.COMPLETED).getId());
-        WorkspaceResolverTest.request("PERSONAL");
         assertEquals(List.of(personalId), service.getMyInspections(member.getEmail()).stream().map(i -> i.getId()).toList());
         assertEquals(Path.of("test.jpg"), service.getInspectionImage(personalId, member.getEmail()));
         assertThrows(ResourceNotFoundException.class, () -> service.getMyInspectionById(sharedId, member.getEmail()));
 
-        WorkspaceResolverTest.request("BUSINESS");
-        assertEquals(List.of(sharedId), service.getMyInspections(member.getEmail()).stream().map(i -> i.getId()).toList());
-        assertThrows(ResourceNotFoundException.class, () -> service.getInspectionImage(personalId, member.getEmail()));
-
-        tx.executeWithoutResult(status -> members.findByUserId(member.getId()).ifPresent(members::delete));
-        assertThrows(com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException.class,
-                () -> service.getMyInspectionById(sharedId, member.getEmail()));
-        WorkspaceResolverTest.request("PERSONAL");
         assertEquals(personalId, service.getMyInspectionById(personalId, member.getEmail()).getId());
     }
 
     @Test
-    void notificationQueriesAndMarkReadAreWorkspaceScopedAndRevokeCompanyHistory() {
+    void notificationQueriesAndMarkReadExcludeForeignVehicles() {
         var notifications = app.getBean(AppNotificationRepository.class);
         var ids = tx.execute(status -> {
             var own = vehicles.save(new Vehicle("PERSONAL-NOTICE", "Brand", "Own", 2024, 1000, member));
             var personalNote = notifications.save(new AppNotification(member, own, null, "own-note",
                     NotificationType.VEHICLE_REMINDER, NotificationSeverity.INFO, "Own", "Own body", null, NOW));
             var sharedNote = notifications.save(new AppNotification(member, firstVehicle, null, "shared-note",
-                    NotificationType.VEHICLE_REMINDER, NotificationSeverity.INFO, "Company", "Company body", null, NOW));
+                    NotificationType.VEHICLE_REMINDER, NotificationSeverity.INFO, "Foreign", "Foreign body", null, NOW));
             return List.of(personalNote.getId(), sharedNote.getId());
         });
-        assertEquals(List.of(ids.getFirst()), tx.execute(status -> notifications.findVisible(member.getId(), null, false,
+        assertEquals(List.of(ids.getFirst()), tx.execute(status -> notifications.findVisible(member.getId(), false,
                 org.springframework.data.domain.PageRequest.of(0, 100)).stream().map(AppNotification::getId).toList()));
-        long sharedUnread = tx.execute(status -> notifications.countVisibleUnread(member.getId(), business.getId()));
-        int marked = tx.execute(status -> notifications.markVisibleRead(member.getId(), null, NOW));
-        long remainingShared = tx.execute(status -> notifications.countVisibleUnread(member.getId(), business.getId()));
+        long sharedUnread = tx.execute(status -> notifications.countVisibleUnread(member.getId()));
+        int marked = tx.execute(status -> notifications.markVisibleRead(member.getId(), NOW));
+        long remainingShared = tx.execute(status -> notifications.countVisibleUnread(member.getId()));
         assertEquals(1L, sharedUnread);
         assertEquals(1, marked);
-        assertEquals(1L, remainingShared);
-        assertTrue(Boolean.TRUE.equals(tx.execute(status -> notifications.findVisibleById(ids.getLast(), member.getId(), null).isEmpty())));
-        tx.executeWithoutResult(status -> members.findByUserId(member.getId()).ifPresent(members::delete));
-        long removedUnread = tx.execute(status -> notifications.countVisibleUnread(member.getId(), business.getId()));
-        assertEquals(0L, removedUnread);
+        assertEquals(0L, remainingShared);
+        assertTrue(Boolean.TRUE.equals(tx.execute(status -> notifications.findVisibleById(ids.getLast(), member.getId()).isEmpty())));
     }
 
     private DamageInspection saveInspection(Vehicle vehicle, User creator, LocalDateTime started, InspectionStatus status) {
@@ -872,7 +769,7 @@ class InspectionPersistenceTest {
     @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses = DamageInspectionRepository.class)
     @Import({
-            BusinessContextService.class,
+            UserLookup.class, VehicleAccessService.class,
             InspectionAccessService.class,
             DamageInspectionService.class,
             NearbyServiceService.class,
@@ -881,10 +778,6 @@ class InspectionPersistenceTest {
             AccountDeletionService.class
     })
     static class PersistenceConfig {
-        @Bean com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy businessBillingPolicy(DataSource dataSource) {
-            return new com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy(new JdbcTemplate(dataSource),
-                    new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(""), CLOCK);
-        }
         // These existing fixtures deliberately exercise the legacy monthly-quota
         // compatibility path. Production requires CreditWalletService; the real
         // wallet SQL/concurrency is covered by CreditWalletPersistenceTest.

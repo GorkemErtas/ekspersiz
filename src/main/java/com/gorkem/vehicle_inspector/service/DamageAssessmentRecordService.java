@@ -31,20 +31,20 @@ public class DamageAssessmentRecordService {
             DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final DamageAssessmentRecordRepository repository;
-    private final BusinessContextService businessContextService;
+    private final UserLookup userLookup;
     private final InspectionAccessService inspectionAccessService;
     private final Clock clock;
     private final ObjectMapper objectMapper;
 
     public DamageAssessmentRecordService(
             DamageAssessmentRecordRepository repository,
-            BusinessContextService businessContextService,
+            UserLookup userLookup,
             InspectionAccessService inspectionAccessService,
             Clock clock,
             ObjectMapper objectMapper
     ) {
         this.repository = repository;
-        this.businessContextService = businessContextService;
+        this.userLookup = userLookup;
         this.inspectionAccessService = inspectionAccessService;
         this.clock = clock;
         this.objectMapper = objectMapper;
@@ -52,7 +52,7 @@ public class DamageAssessmentRecordService {
 
     @Transactional(readOnly = true)
     public DamageAssessmentRecordResponse get(Long inspectionId, String email) {
-        User user = businessContextService.requireUser(email);
+        User user = userLookup.requireUser(email);
         DamageInspection inspection =
                 inspectionAccessService.requireInspection(inspectionId, user);
 
@@ -69,7 +69,7 @@ public class DamageAssessmentRecordService {
             DamageAssessmentRecordRequest request,
             String email
     ) {
-        User user = businessContextService.requireUser(email);
+        User user = userLookup.requireUser(email);
         DamageInspection inspection =
                 inspectionAccessService.requireInspectionForUpdate(inspectionId, user);
 
@@ -105,7 +105,7 @@ public class DamageAssessmentRecordService {
             DamageAssessmentRecordRequest request,
             String email
     ) {
-        User user = businessContextService.requireUser(email);
+        User user = userLookup.requireUser(email);
         DamageInspection inspection =
                 inspectionAccessService.requireInspectionForUpdate(inspectionId, user);
 
@@ -131,7 +131,7 @@ public class DamageAssessmentRecordService {
             Long inspectionId,
             String email
     ) {
-        User user = businessContextService.requireUser(email);
+        User user = userLookup.requireUser(email);
         DamageInspection inspection =
                 inspectionAccessService.requireInspectionForUpdate(inspectionId, user);
 
