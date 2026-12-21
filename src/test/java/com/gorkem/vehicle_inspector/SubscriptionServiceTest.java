@@ -1,6 +1,5 @@
 package com.gorkem.vehicle_inspector;
 
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
 import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository;
@@ -98,7 +97,7 @@ class SubscriptionServiceTest {
 
         assertDoesNotThrow(
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 NOW
                         )
@@ -121,7 +120,7 @@ class SubscriptionServiceTest {
         assertThrows(
                 IllegalStateException.class,
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 NOW
                         )
@@ -164,7 +163,7 @@ class SubscriptionServiceTest {
 
         assertDoesNotThrow(
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 october
                         )
@@ -189,7 +188,7 @@ class SubscriptionServiceTest {
 
         assertDoesNotThrow(
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 NOW
                         )
@@ -198,7 +197,7 @@ class SubscriptionServiceTest {
         assertThrows(
                 IllegalStateException.class,
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 NOW
                         )
@@ -223,7 +222,7 @@ class SubscriptionServiceTest {
 
         assertDoesNotThrow(
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
                                 NOW
                         )
@@ -232,63 +231,8 @@ class SubscriptionServiceTest {
         assertThrows(
                 IllegalStateException.class,
                 () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
+                        .validateMonthlyAnalysisLimit(
                                 user,
-                                NOW
-                        )
-        );
-    }
-
-    @Test
-    void businessPlanWithoutMembershipHasNoPersonalQuotaFallback() {
-        plan(SubscriptionPlan.BUSINESS);
-
-        assertThrows(
-                IllegalStateException.class,
-                () -> service
-                        .validatePersonalMonthlyAnalysisLimit(
-                                user,
-                                NOW
-                        )
-        );
-
-        verifyNoInteractions(usages);
-    }
-
-    @Test
-    void businessSharedMonthlyLimitIsOneHundred() {
-        BusinessAccount business =
-                mock(BusinessAccount.class);
-
-        when(
-                business.getId()
-        ).thenReturn(10L);
-
-        when(
-                usages
-                        .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                10L,
-                                MONTH_START,
-                                NEXT_MONTH
-                        )
-        ).thenReturn(
-                99L,
-                100L
-        );
-
-        assertDoesNotThrow(
-                () -> service
-                        .validateBusinessMonthlyAnalysisLimit(
-                                business,
-                                NOW
-                        )
-        );
-
-        assertThrows(
-                IllegalStateException.class,
-                () -> service
-                        .validateBusinessMonthlyAnalysisLimit(
-                                business,
                                 NOW
                         )
         );
@@ -395,41 +339,6 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    void businessVehicleLimitIsSharedAtFifty() {
-        BusinessAccount business =
-                mock(BusinessAccount.class);
-
-        when(
-                business.getId()
-        ).thenReturn(10L);
-
-        when(
-                vehicles
-                        .countByBusinessAccountIdAndArchivedFalse(
-                                10L
-                        )
-        ).thenReturn(
-                49L,
-                50L
-        );
-
-        assertDoesNotThrow(
-                () -> service
-                        .validateBusinessVehicleLimit(
-                                business
-                        )
-        );
-
-        assertThrows(
-                IllegalStateException.class,
-                () -> service
-                        .validateBusinessVehicleLimit(
-                                business
-                        )
-        );
-    }
-
-    @Test
     void cancelledPaidPlanRemainsEffectiveOneSecondBeforePeriodEnd() {
         when(user.getSubscriptionPlan()).thenReturn(SubscriptionPlan.PRO);
         when(user.getSubscriptionExpiresAt()).thenReturn(NOW.plusSeconds(1));
@@ -448,15 +357,6 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    void cancelledBusinessPlanExpiresAtExactPeriodBoundary() {
-        when(user.getSubscriptionPlan()).thenReturn(SubscriptionPlan.BUSINESS);
-        when(user.getSubscriptionExpiresAt()).thenReturn(NOW);
-
-        org.junit.jupiter.api.Assertions.assertEquals(
-                SubscriptionPlan.FREE, service.getEffectivePlan(user));
-    }
-
-    @Test
     void expiredProPlanFallsBackToFreeMonthlyAnalysisLimit() {
         when(user.getSubscriptionPlan()).thenReturn(SubscriptionPlan.PRO);
         when(user.getSubscriptionExpiresAt()).thenReturn(NOW.minusSeconds(1));
@@ -464,7 +364,7 @@ class SubscriptionServiceTest {
                 1L, MONTH_START, NEXT_MONTH)).thenReturn(1L);
 
         assertThrows(IllegalStateException.class,
-                () -> service.validatePersonalMonthlyAnalysisLimit(user, NOW));
+                () -> service.validateMonthlyAnalysisLimit(user, NOW));
     }
 
     private void plan(

@@ -19,8 +19,6 @@ class AnalysisCreditServiceTest {
     @Mock AnalysisCreditTransactionRepository credits;
     @Mock AnalysisUsageRepository usages;
     @Mock UserRepository users;
-    @Mock BusinessAccountRepository businesses;
-    @Mock BusinessContextService businessContext;
     @Mock SubscriptionService subscriptions;
 
     AnalysisCreditService service;
@@ -30,7 +28,7 @@ class AnalysisCreditServiceTest {
     @BeforeEach
     void setUp() {
         service = new AnalysisCreditService(
-                credits, usages, users, businesses, businessContext,
+                credits, usages, users,
                 subscriptions, Clock.fixed(
                         Instant.parse("2026-09-29T12:00:00Z"), ZoneOffset.UTC));
         user = new User("Test User", "user@example.com", "test-value");
@@ -75,7 +73,7 @@ class AnalysisCreditServiceTest {
 
         assertEquals(ReportAccessSource.FREE_MONTHLY,
                 inspection.getReportAccessSource());
-        verify(subscriptions).recordPersonalAnalysisUsage(
+        verify(subscriptions).recordAnalysisUsage(
                 eq(user), any(LocalDateTime.class));
         verify(credits, never()).save(any());
     }

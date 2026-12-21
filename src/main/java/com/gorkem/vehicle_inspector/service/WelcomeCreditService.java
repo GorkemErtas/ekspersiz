@@ -65,7 +65,7 @@ public class WelcomeCreditService {
         if (deviceId==null || !deviceId.matches("[a-fA-F0-9]{16}")) throw new IllegalArgumentException("Geçersiz cihaz doğrulaması.");
         UUID id=UUID.randomUUID(); String deviceHash=hmac("device:"+deviceId.toLowerCase(Locale.ROOT));
         boolean claimed=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_welcome_claims WHERE device_hash=? OR identity_hash=? OR account_id=?)",
-                Boolean.class,deviceHash,hmac("account:"+user.getEmail().trim().toLowerCase(Locale.ROOT)),"user:"+user.getId()));
+                Boolean.class,deviceHash,hmac("account:"+UserLookup.normalizeEmail(user.getEmail())),"user:"+user.getId()));
         if (claimed) return Map.of("available",false,"message","Bu cihaz veya hesabın başlangıç kredisi hakkı daha önce değerlendirildi.");
         String hash=sha256(id+":"+user.getId()+":"+deviceHash);
         tx.executeWithoutResult(status -> {
@@ -95,7 +95,7 @@ public class WelcomeCreditService {
         tx.executeWithoutResult(status -> {
             int changed=jdbc.update("UPDATE credit_integrity_challenges SET used=TRUE WHERE id=? AND user_id=? AND NOT used AND expires_at>?",challengeId,user.getId(),LocalDateTime.now(clock));
             if (changed==0) throw new IllegalStateException("Cihaz doğrulaması kullanıldı veya süresi doldu.");
-            credits.grantWelcome(user,(String)challenge.get("device_hash"),hmac("account:"+user.getEmail().trim().toLowerCase(Locale.ROOT)));
+            credits.grantWelcome(user,(String)challenge.get("device_hash"),hmac("account:"+UserLookup.normalizeEmail(user.getEmail())));
         });
     }
     void validate(JsonNode decoded,String hash) {

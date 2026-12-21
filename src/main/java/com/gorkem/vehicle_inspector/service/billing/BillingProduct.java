@@ -27,21 +27,6 @@ public enum BillingProduct {
             new BigDecimal("349.99"),
             true,
             List.of("10 aktif araç", "Ayda 10 AI hasar analizi", "AI Asistan: günde 5 soru")
-    ),
-    BUSINESS(
-            SubscriptionPlan.BUSINESS,
-            "Kurumsal",
-            "Ekipler ve ortak şirket araçları için",
-            "eksper_business_monthly",
-            "business_monthly",
-            CreditCatalog.BUSINESS_PRICE,
-            false,
-            List.of(
-                    "10 ortak aktif araç",
-                    "Şirket genelinde ayda 100 AI analizi",
-                    "Çalışan daveti ve ortak geçmiş",
-                    "Her abonelik döneminde 200 ortak AI Asistan kredisi"
-            )
     );
 
     private final SubscriptionPlan plan;

@@ -136,7 +136,7 @@ class BillingReconciliationPersistenceTest {
         store.metadata(new RevenueCatPurchase("eksper_analysis_5","missing-v1",fixture.clock.instant,false,"app_store"),false);
         when(provider.getCustomer(customer())).thenReturn(snapshot(20,false));
         when(purchases.currentState(any())).thenAnswer(i -> { assertFalse(TransactionSynchronizationManager.isActualTransactionActive());return RevenueCatPurchaseStateClient.State.REFUNDED; });
-        billing.sync(email());assertEquals(0,wallets.account(fixture.user,false).balances().get("ANALYSIS").available());
+        billing.sync(email());assertEquals(0,wallets.account(fixture.user).balances().get("ANALYSIS").available());
         jdbc.update("UPDATE credit_purchases SET state_checked_at=clock_timestamp()-INTERVAL '2 days',state_attempted_at=clock_timestamp()-INTERVAL '2 days' WHERE transaction_id='missing-v1'");
         // v1 can still carry the earlier dated refund; the subsequent exact v2 proof wins.
         when(provider.getCustomer(customer())).thenReturn(new RevenueCatCustomer(List.of(),List.of(
@@ -144,7 +144,7 @@ class BillingReconciliationPersistenceTest {
                 null,customer(),fixture.clock.instant.plusSeconds(30)));
         when(purchases.currentState(any())).thenReturn(RevenueCatPurchaseStateClient.State.OWNED);
         billing.sync(email());billing.sync(email());
-        assertEquals(5,wallets.account(fixture.user,false).balances().get("ANALYSIS").available());
+        assertEquals(5,wallets.account(fixture.user).balances().get("ANALYSIS").available());
         assertEquals(customer(),jdbc.queryForObject("SELECT customer_id FROM credit_purchases WHERE transaction_id='missing-v1'",String.class));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE reason='REFUND_REVERSED'",Integer.class));
     }
@@ -171,7 +171,7 @@ class BillingReconciliationPersistenceTest {
             if(i<2) assertTrue(jdbc.queryForObject("SELECT next_attempt_at<clock_timestamp()+INTERVAL '2 minutes' FROM billing_reconciliation WHERE user_id=?",Boolean.class,id()));
         }
         verify(purchases,times(7)).currentState(any());
-        assertEquals(0,wallets.account(fixture.user,false).balances().get("ANALYSIS").available());
+        assertEquals(0,wallets.account(fixture.user).balances().get("ANALYSIS").available());
         assertEquals(7,jdbc.queryForObject("SELECT count(*) FROM credit_purchases WHERE refunded",Integer.class));
     }
     @Test void emailReassignmentDuringFetchCannotApplyAnotherCustomersSnapshot() {
@@ -187,7 +187,7 @@ class BillingReconciliationPersistenceTest {
     }
     @Test void environmentlessSandboxTransferDoesNotKeepFreeUsersInProductionPolling() {
         when(provider.getCustomer(customer())).thenReturn(new RevenueCatCustomer(List.of(
-                new RevenueCatSubscription("eksper_business_monthly",fixture.clock.instant,fixture.clock.instant.plusSeconds(3600),
+                new RevenueCatSubscription("eksper_pro_monthly",fixture.clock.instant,fixture.clock.instant.plusSeconds(3600),
                         null,true,false,false,true,"play_store","sandbox-period","sandbox-root")),List.of(),null,customer(),fixture.clock.instant.plusSeconds(10)));
         billing.processRevenueCatWebhook("integrity-test-secret",null,"""
                 {"event":{"id":"sandbox-transfer","type":"TRANSFER","transferred_to":["%s"]}}
@@ -206,7 +206,7 @@ class BillingReconciliationPersistenceTest {
                     null,customer(),fixture.clock.instant.plusSeconds(second)));
             billing.sync(email());
         }
-        assertEquals(0,wallets.account(fixture.user,false).balances().get("ANALYSIS").available());
+        assertEquals(0,wallets.account(fixture.user).balances().get("ANALYSIS").available());
         assertTrue(jdbc.queryForObject("SELECT refunded FROM credit_purchases WHERE transaction_id='same-id' AND environment='PRODUCTION'",Boolean.class));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_purchases WHERE environment='SANDBOX' AND account_id IS NOT NULL",Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE event_key='refund:PRODUCTION:same-id'",Integer.class));

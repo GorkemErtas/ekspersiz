@@ -1,7 +1,6 @@
 package com.gorkem.vehicle_inspector.service;
 
 import com.gorkem.vehicle_inspector.dto.response.AnalysisQuotaResponse;
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
 import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository;
@@ -18,7 +17,7 @@ public class AnalysisQuotaService {
     @Autowired
     private CreditWalletService creditWallets;
 
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final SubscriptionService subscriptions;
     private final AnalysisUsageRepository usages;
     private final Clock clock;
@@ -26,13 +25,13 @@ public class AnalysisQuotaService {
 
     @Autowired
     public AnalysisQuotaService(
-            BusinessContextService businessContext,
+            UserLookup userLookup,
             SubscriptionService subscriptions,
             AnalysisUsageRepository usages,
             Clock clock,
             AnalysisCreditService analysisCreditService
     ) {
-        this.businessContext = businessContext;
+        this.userLookup = userLookup;
         this.subscriptions = subscriptions;
         this.usages = usages;
         this.clock = clock;
@@ -40,50 +39,27 @@ public class AnalysisQuotaService {
     }
 
     public AnalysisQuotaService(
-            BusinessContextService businessContext,
+            UserLookup userLookup,
             SubscriptionService subscriptions,
             AnalysisUsageRepository usages,
             Clock clock
     ) {
-        this(businessContext, subscriptions, usages, clock, null);
+        this(userLookup, subscriptions, usages, clock, null);
     }
 
     @Transactional
     public AnalysisQuotaResponse getQuota(String email) {
-        User user = businessContext.requireUser(email);
+        User user = userLookup.requireUser(email);
         if (creditWallets != null) {
-            boolean company=businessContext.findWorkspaceMembership(user).isPresent();
-            var balance=creditWallets.account(user,company).balances().get("ANALYSIS");
-            return new AnalysisQuotaResponse(company ? SubscriptionPlan.BUSINESS : SubscriptionPlan.FREE,
+            var balance=creditWallets.account(user).balances().get("ANALYSIS");
+            return new AnalysisQuotaResponse(subscriptions.getEffectivePlan(user),
                     0, Math.toIntExact(balance.available()), balance.available(), balance.periodic(), balance.permanent());
         }
         LocalDateTime start = monthStart();
         LocalDateTime end = start.plusMonths(1);
 
-        if (businessContext.findWorkspaceMembership(user).isPresent()) {
-            BusinessAccount business =
-                    businessContext.requireBusinessAccount(user);
-
-            int limit =
-                    subscriptions.businessMonthlyAnalysisLimit();
-
-            long used =
-                    usages.countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                            business.getId(),
-                            start,
-                            end
-                    );
-
-            return response(
-                    SubscriptionPlan.BUSINESS,
-                    used,
-                    limit
-            );
-        }
-
         SubscriptionPlan plan = subscriptions.getEffectivePlan(user);
-        int limit = plan == SubscriptionPlan.BUSINESS
-                ? 1 : subscriptions.monthlyAnalysisLimit(plan);
+        int limit = subscriptions.monthlyAnalysisLimit(plan);
         long used = usages.countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
                 user.getId(), start, end);
         long monthlyRemaining = Math.max(0, limit - used);
@@ -97,22 +73,6 @@ public class AnalysisQuotaService {
                 monthlyRemaining + legacyCredits,
                 monthlyRemaining,
                 legacyCredits
-        );
-    }
-
-    private AnalysisQuotaResponse response(
-            SubscriptionPlan plan,
-            long used,
-            int limit
-    ) {
-        long remaining = Math.max(0, limit - used);
-        return new AnalysisQuotaResponse(
-                plan,
-                used,
-                limit,
-                remaining,
-                remaining,
-                0
         );
     }
 

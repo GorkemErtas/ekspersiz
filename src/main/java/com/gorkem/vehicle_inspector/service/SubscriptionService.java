@@ -2,8 +2,6 @@ package com.gorkem.vehicle_inspector.service;
 
 import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
-import com.gorkem.vehicle_inspector.repository.DamageInspectionRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleRepository;
 import com.gorkem.vehicle_inspector.entity.AnalysisUsage;
 import com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository;
@@ -15,19 +13,7 @@ import java.time.Clock;
 @Service
 public class SubscriptionService {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy businessBilling;
-    @org.springframework.beans.factory.annotation.Autowired
     private CreditWalletService creditWallets;
-
-    private static final int FREE_MONTHLY_ANALYSIS_LIMIT = 1;
-    private static final int PLUS_MONTHLY_ANALYSIS_LIMIT = 5;
-    private static final int PRO_MONTHLY_ANALYSIS_LIMIT = 10;
-    private static final int BUSINESS_MONTHLY_ANALYSIS_LIMIT = 100;
-
-    private static final int FREE_VEHICLE_LIMIT = 1;
-    private static final int PLUS_VEHICLE_LIMIT = 3;
-    private static final int PRO_VEHICLE_LIMIT = 10;
-    private static final int BUSINESS_VEHICLE_LIMIT = 50;
 
     private final AnalysisUsageRepository analysisUsageRepository;
     private final VehicleRepository vehicleRepository;
@@ -49,14 +35,12 @@ public class SubscriptionService {
         if (plan == null || plan == SubscriptionPlan.FREE) {
             return SubscriptionPlan.FREE;
         }
-        if (businessBilling != null && businessBilling.sandboxSubscription(user)
-                && (!businessBilling.allowsSandboxSubscription(user) || user.getSubscriptionExpiresAt() == null)) return SubscriptionPlan.FREE;
         LocalDateTime expiresAt = user.getSubscriptionExpiresAt();
         return expiresAt != null && !expiresAt.isAfter(LocalDateTime.now(clock))
                 ? SubscriptionPlan.FREE : plan;
     }
 
-    public void validatePersonalMonthlyAnalysisLimit(
+    public void validateMonthlyAnalysisLimit(
             User user,
             LocalDateTime analysisStartedAt
     ) {
@@ -98,75 +82,26 @@ public class SubscriptionService {
         }
     }
 
-    public void validateBusinessMonthlyAnalysisLimit(
-            BusinessAccount businessAccount,
-            LocalDateTime analysisStartedAt
-    ) {
-        LocalDateTime start = analysisStartedAt
-                .toLocalDate()
-                .withDayOfMonth(1)
-                .atStartOfDay();
-
-        long used =
-                analysisUsageRepository
-                        .countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                businessAccount.getId(),
-                                start,
-                                start.plusMonths(1)
-                        );
-        if (used >= BUSINESS_MONTHLY_ANALYSIS_LIMIT) {
-            throw new IllegalStateException(
-                    "Şirketin aylık analiz limitine ulaşıldı. Aylık ortak limit: "
-                            + BUSINESS_MONTHLY_ANALYSIS_LIMIT + "."
-            );
-        }
-    }
-
-    public void recordPersonalAnalysisUsage(
+    public void recordAnalysisUsage(
             User user,
             LocalDateTime startedAt
     ) {
         analysisUsageRepository.save(
-                AnalysisUsage.personal(
+                AnalysisUsage.forUser(
                         user,
                         startedAt
                 )
         );
     }
 
-    public void recordBusinessAnalysisUsage(
-            BusinessAccount businessAccount,
-            LocalDateTime startedAt
-    ) {
-        analysisUsageRepository.save(
-                AnalysisUsage.business(
-                        businessAccount,
-                        startedAt
-                )
-        );
-    }
-
-    public void validateVehicleLimit(
-            User user
-    ) {
-        if (creditWallets != null) { creditWallets.validateSlots(user, false); return; }
+    /** Return the active count checked under the wallet lock in the caller's transaction. */
+    public long validateVehicleLimit(User user) {
+        if (creditWallets != null) return creditWallets.validateSlots(user);
 
         SubscriptionPlan plan =
                 getEffectivePlan(user);
 
-        int limit =
-                switch (plan) {
-                    case FREE ->
-                            FREE_VEHICLE_LIMIT;
-                    case PLUS ->
-                            PLUS_VEHICLE_LIMIT;
-                    case PRO ->
-                            PRO_VEHICLE_LIMIT;
-                    case BUSINESS ->
-                            throw new IllegalStateException(
-                                    "Kurumsal araç limiti şirket hesabı üzerinden hesaplanmalıdır."
-                            );
-                };
+        int limit = plan.vehicleSlots();
 
         long vehicleCount =
                 vehicleRepository
@@ -184,39 +119,10 @@ public class SubscriptionService {
                             + "."
             );
         }
-    }
-
-    public void validateBusinessVehicleLimit(
-            BusinessAccount businessAccount
-    ) {
-        if (creditWallets != null) { creditWallets.validateBusinessSlots(businessAccount.getId()); return; }
-        long vehicleCount =
-                vehicleRepository
-                        .countByBusinessAccountIdAndArchivedFalse(
-                                businessAccount.getId()
-                        );
-
-        if (vehicleCount >= BUSINESS_VEHICLE_LIMIT) {
-            throw new IllegalStateException(
-                    "Şirket araç limitine ulaştınız. "
-                            + "Kurumsal araç limiti: "
-                            + BUSINESS_VEHICLE_LIMIT
-                            + "."
-            );
-        }
+        return vehicleCount;
     }
 
     public int monthlyAnalysisLimit(SubscriptionPlan plan) {
-        return switch (plan) {
-            case FREE -> FREE_MONTHLY_ANALYSIS_LIMIT;
-            case PLUS -> PLUS_MONTHLY_ANALYSIS_LIMIT;
-            case PRO -> PRO_MONTHLY_ANALYSIS_LIMIT;
-            case BUSINESS -> throw new IllegalStateException(
-                    "Kurumsal analiz limiti şirket hesabı üzerinden hesaplanmalıdır.");
-        };
-    }
-
-    public int businessMonthlyAnalysisLimit() {
-        return BUSINESS_MONTHLY_ANALYSIS_LIMIT;
+        return plan.monthlyAnalyses();
     }
 }

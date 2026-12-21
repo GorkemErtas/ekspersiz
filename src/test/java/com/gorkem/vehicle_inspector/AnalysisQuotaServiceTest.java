@@ -1,14 +1,11 @@
 package com.gorkem.vehicle_inspector;
 
 import com.gorkem.vehicle_inspector.dto.response.AnalysisQuotaResponse;
-import com.gorkem.vehicle_inspector.entity.BusinessAccount;
-import com.gorkem.vehicle_inspector.entity.BusinessMember;
-import com.gorkem.vehicle_inspector.entity.BusinessRole;
 import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository;
 import com.gorkem.vehicle_inspector.service.AnalysisQuotaService;
-import com.gorkem.vehicle_inspector.service.BusinessContextService;
+import com.gorkem.vehicle_inspector.service.UserLookup;
 import com.gorkem.vehicle_inspector.service.SubscriptionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,7 +18,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
@@ -30,7 +26,7 @@ import static org.mockito.Mockito.when;
 class AnalysisQuotaServiceTest {
 
     @Mock
-    private BusinessContextService businessContext;
+    private UserLookup userLookup;
 
     @Mock
     private SubscriptionService subscriptions;
@@ -49,7 +45,7 @@ class AnalysisQuotaServiceTest {
     @BeforeEach
     void setUp() {
         service = new AnalysisQuotaService(
-                businessContext,
+                userLookup,
                 subscriptions,
                 usages,
                 clock
@@ -67,14 +63,12 @@ class AnalysisQuotaServiceTest {
                 42L
         );
 
-        when(businessContext.requireUser("user@example.com"))
+        when(userLookup.requireUser("user@example.com"))
                 .thenReturn(user);
     }
 
     @Test
     void personalQuotaContainsOnlySubscriptionLimit() {
-        when(businessContext.findWorkspaceMembership(user))
-                .thenReturn(Optional.empty());
 
         when(subscriptions.getEffectivePlan(user))
                 .thenReturn(SubscriptionPlan.FREE);
@@ -110,66 +104,6 @@ class AnalysisQuotaServiceTest {
 
         assertEquals(
                 0,
-                result.remaining()
-        );
-    }
-
-    @Test
-    void businessQuotaIsSharedAcrossTheAccount() {
-        BusinessAccount business =
-                new BusinessAccount("Test Company");
-
-        ReflectionTestUtils.setField(
-                business,
-                "id",
-                10L
-        );
-
-        when(businessContext.findWorkspaceMembership(user))
-                .thenReturn(
-                        Optional.of(
-                                new BusinessMember(
-                                        business,
-                                        user,
-                                        BusinessRole.MEMBER
-                                )
-                        )
-                );
-
-        when(businessContext.requireBusinessAccount(user))
-                .thenReturn(business);
-
-        when(subscriptions.businessMonthlyAnalysisLimit())
-                .thenReturn(100);
-
-        when(
-                usages.countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        10L,
-                        LocalDateTime.of(2026, 9, 1, 0, 0),
-                        LocalDateTime.of(2026, 10, 1, 0, 0)
-                )
-        ).thenReturn(99L);
-
-        AnalysisQuotaResponse result =
-                service.getQuota("user@example.com");
-
-        assertEquals(
-                SubscriptionPlan.BUSINESS,
-                result.plan()
-        );
-
-        assertEquals(
-                99,
-                result.used()
-        );
-
-        assertEquals(
-                100,
-                result.limit()
-        );
-
-        assertEquals(
-                1,
                 result.remaining()
         );
     }

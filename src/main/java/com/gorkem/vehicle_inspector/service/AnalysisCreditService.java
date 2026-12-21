@@ -1,5 +1,6 @@
 package com.gorkem.vehicle_inspector.service;
 
+import com.gorkem.vehicle_inspector.service.billing.CreditCatalog;
 import com.gorkem.vehicle_inspector.entity.*;
 import com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException;
 import com.gorkem.vehicle_inspector.exception.ResourceNotFoundException;
@@ -16,8 +17,6 @@ public class AnalysisCreditService {
     private final AnalysisCreditTransactionRepository credits;
     private final AnalysisUsageRepository usages;
     private final UserRepository users;
-    private final BusinessAccountRepository businesses;
-    private final BusinessContextService businessContext;
     private final SubscriptionService subscriptions;
     private final Clock clock;
 
@@ -25,16 +24,12 @@ public class AnalysisCreditService {
             AnalysisCreditTransactionRepository credits,
             AnalysisUsageRepository usages,
             UserRepository users,
-            BusinessAccountRepository businesses,
-            BusinessContextService businessContext,
             SubscriptionService subscriptions,
             Clock clock
     ) {
         this.credits = credits;
         this.usages = usages;
         this.users = users;
-        this.businesses = businesses;
-        this.businessContext = businessContext;
         this.subscriptions = subscriptions;
         this.clock = clock;
     }
@@ -50,7 +45,7 @@ public class AnalysisCreditService {
             String productId,
             String transactionId
     ) {
-        int amount = creditsForProduct(productId);
+        int amount = CreditCatalog.legacyQuantity(productId);
         if (amount == 0 || transactionId == null || transactionId.isBlank()
                 || credits.existsByExternalTransactionId(transactionId)) {
             return;
@@ -78,7 +73,7 @@ public class AnalysisCreditService {
             String productId,
             String transactionId
     ) {
-        int amount = creditsForProduct(productId);
+        int amount = CreditCatalog.legacyQuantity(productId);
         String refundId = transactionId == null ? null : "refund:" + transactionId;
         if (amount == 0 || refundId == null || transactionId.isBlank()
                 || credits.existsByExternalTransactionId(refundId)) {
@@ -109,21 +104,6 @@ public class AnalysisCreditService {
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
-        BusinessAccount business = inspection.getVehicle().getBusinessAccount();
-
-        if (business != null) {
-            BusinessAccount active = businessContext.requireBusinessAccount(user);
-            if (!active.getId().equals(business.getId())) {
-                throw new ResourceNotFoundException("Şirket aracı bulunamadı.");
-            }
-            BusinessAccount locked = businesses.findByIdForUpdate(business.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Şirket bulunamadı."));
-            subscriptions.validateBusinessMonthlyAnalysisLimit(locked, now);
-            subscriptions.recordBusinessAnalysisUsage(locked, now);
-            inspection.grantReportAccess(ReportAccessSource.BUSINESS);
-            return;
-        }
-
         User lockedUser = users.findByIdForUpdate(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
 
@@ -133,10 +113,9 @@ public class AnalysisCreditService {
                         lockedUser.getId(), start, start.plusMonths(1));
 
         SubscriptionPlan plan = subscriptions.getEffectivePlan(lockedUser);
-        int monthlyLimit = plan == SubscriptionPlan.BUSINESS
-                ? 1 : subscriptions.monthlyAnalysisLimit(plan);
+        int monthlyLimit = subscriptions.monthlyAnalysisLimit(plan);
         if (freeUsed < monthlyLimit) {
-            subscriptions.recordPersonalAnalysisUsage(lockedUser, now);
+            subscriptions.recordAnalysisUsage(lockedUser, now);
             inspection.grantReportAccess(ReportAccessSource.FREE_MONTHLY);
             return;
         }
@@ -153,17 +132,5 @@ public class AnalysisCreditService {
                 now
         ));
         inspection.grantReportAccess(ReportAccessSource.PURCHASED_CREDIT);
-    }
-
-    private int creditsForProduct(String productId) {
-        if (productId == null) {
-            return 0;
-        }
-        return switch (productId) {
-            case "analysis_1" -> 1;
-            case "analysis_3" -> 3;
-            case "analysis_10" -> 10;
-            default -> 0;
-        };
     }
 }

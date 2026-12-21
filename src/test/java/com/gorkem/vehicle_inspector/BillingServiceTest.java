@@ -12,6 +12,7 @@ import com.gorkem.vehicle_inspector.repository.BillingSubscriptionRepository;
 import com.gorkem.vehicle_inspector.repository.BillingWebhookEventRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.BillingService;
+import com.gorkem.vehicle_inspector.service.CreditWalletService;
 import com.gorkem.vehicle_inspector.service.SubscriptionService;
 import com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,6 +77,15 @@ class BillingServiceTest {
                 CLOCK
         );
         BillingTestSupport.unit(service);
+    }
+
+    @Test
+    void walletCatalogKeepsExistingProStatusWithoutReopeningSubscriptionSales() {
+        ReflectionTestUtils.setField(service, "creditWallets", mock(CreditWalletService.class));
+        user.setSubscriptionPlan(SubscriptionPlan.PRO);
+        var overview = service.getOverview(user.getEmail());
+        assertEquals(SubscriptionPlan.PRO, overview.status().currentPlan());
+        assertEquals(List.of(SubscriptionPlan.FREE), overview.plans().stream().map(plan -> plan.plan()).toList());
     }
 
     @Test
@@ -163,10 +173,10 @@ class BillingServiceTest {
 
     @Test
     void expiredOrRefundedSubscriptionShouldReturnUserToFree() {
-        user.setSubscriptionPlan(SubscriptionPlan.BUSINESS);
+        user.setSubscriptionPlan(SubscriptionPlan.PRO);
         when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
                 .thenReturn(customer(subscription(
-                        "eksper_business_monthly",
+                        "eksper_pro_monthly",
                         false,
                         false,
                         true,
@@ -178,6 +188,28 @@ class BillingServiceTest {
         assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
         assertNull(user.getSubscriptionStartedAt());
         assertNull(user.getSubscriptionExpiresAt());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "INITIAL_PURCHASE,eksper_business_monthly",
+            "CANCELLATION,eksper_analysis_5_business",
+            "NON_RENEWING_PURCHASE,unrecognized_item"
+    })
+    void retiredOrUnknownEventIsAuthenticatedAndRecordedOnceWithoutResolvingAliases(String type, String sku) {
+        String body = """
+                {"event":{"id":"obsolete","type":"%s","environment":"PRODUCTION","product_id":"%s",
+                "app_user_id":"former","aliases":["%s"],"transaction_id":"old-123"}}
+                """.formatted(type, sku, user.getBillingCustomerId());
+        when(webhookEvents.existsByProviderEventIdAndEnvironmentIn(eq("obsolete"), any())).thenReturn(false, true);
+
+        service.processRevenueCatWebhook("Bearer secret", "signature", body);
+        service.processRevenueCatWebhook("Bearer secret", "signature", body);
+
+        verify(webhookVerifier, times(2)).verify("Bearer secret", "signature", body);
+        verify(webhookEvents).save(any());
+        verifyNoInteractions(users, subscriptions, revenueCatClient);
+        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
     }
 
     @Test
@@ -269,7 +301,7 @@ class BillingServiceTest {
 
     @Test
     void consumableWebhookGrantsOnlyExactCustomerAndDeduplicatesEvent() {
-        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits=mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service,"creditWallets",credits);
         when(users.findByBillingCustomerId(user.getBillingCustomerId())).thenReturn(Optional.of(user));
         when(webhookEvents.existsByProviderEventIdAndEnvironmentIn(eq("credit-event"), any())).thenReturn(false,true);
@@ -286,7 +318,7 @@ class BillingServiceTest {
 
     @Test
     void refundAfterAccountDeletionStillReachesTransactionLedger() {
-        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits=mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service,"creditWallets",credits);
         service.processRevenueCatWebhook("secret",null,"""
             {"event":{"id":"refund-event","type":"CANCELLATION","environment":"PRODUCTION","app_user_id":"deleted-customer",
@@ -297,7 +329,7 @@ class BillingServiceTest {
 
     @Test
     void refundReversalIsOrderedAndDelegatedWithoutWalkingAliasesOrCallingTheProvider() {
-        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits=mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service,"creditWallets",credits);
         service.processRevenueCatWebhook("secret",null,"""
             {"event":{"id":"reverse-event","type":"REFUND_REVERSED","environment":"PRODUCTION",
@@ -312,7 +344,7 @@ class BillingServiceTest {
 
     @Test
     void refundReversalWithoutProviderTimestampCannotChangeCredits() {
-        var credits=mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits=mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service,"creditWallets",credits);
         assertThrows(com.gorkem.vehicle_inspector.exception.InvalidBillingWebhookException.class,() ->
                 service.processRevenueCatWebhook("secret",null,"""
@@ -325,7 +357,7 @@ class BillingServiceTest {
 
     @Test
     void sandboxWebhookCannotGrantOrRefundProductionCredits() {
-        var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
         for (String type : List.of("NON_RENEWING_PURCHASE", "CANCELLATION")) {
             service.processRevenueCatWebhook("secret", null, """
@@ -339,8 +371,8 @@ class BillingServiceTest {
     }
 
     @Test
-    void sandboxSubscriptionRequiresBusinessIsolationPolicyAndCanonicalOwnership() {
-        var testSubscription = new RevenueCatSubscription("eksper_business_monthly", CLOCK.instant(),
+    void sandboxSubscriptionsAreRejectedEvenForAuthorizedConsumableTesters() {
+        var testSubscription = new RevenueCatSubscription("eksper_pro_monthly", CLOCK.instant(),
                 CLOCK.instant().plusSeconds(3600), null, true, false, false, true, "play_store");
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(customer(testSubscription));
         var result = service.sync(user.getEmail());
@@ -351,103 +383,9 @@ class BillingServiceTest {
         assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
     }
 
-    private com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy authorizeSandbox() {
-        var policy = mock(com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy.class);
-        ReflectionTestUtils.setField(service, "businessBilling", policy);
-        ReflectionTestUtils.setField(service, "sandboxPolicy",
-                new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
-        lenient().when(policy.allowsSandboxSubscription(user)).thenReturn(true);
-        return policy;
-    }
-
-    private RevenueCatSubscription sandboxBusiness(boolean renewing, boolean refunded, Instant end) {
-        return new RevenueCatSubscription("eksper_business_monthly:monthly", CLOCK.instant(), end,
-                null, renewing, false, refunded, true, "play_store");
-    }
-
-    @Test void authorizedSandboxBusinessIsVerifiedAndItsSourceIsPersisted() {
-        authorizeSandbox();
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(sandboxBusiness(true, false, CLOCK.instant().plusSeconds(3600))), List.of(), null, user.getBillingCustomerId()));
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.BUSINESS, result.status().currentPlan());
-        assertEquals("VERIFIED", result.status().verificationStatus());
-        var saved = ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(saved.capture());
-        assertTrue(saved.getValue().isSandbox());
-        assertEquals(BillingSubscriptionStatus.ACTIVE, saved.getValue().getStatus());
-        verify(revenueCatClient, times(1)).getCustomer(user.getBillingCustomerId());
-    }
-
-    @Test void anotherCanonicalOwnerCannotShareSandboxSubscriptionThroughRevenueCatAliases() {
-        authorizeSandbox();
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(sandboxBusiness(true, false, CLOCK.instant().plusSeconds(3600))), List.of(), null,
-                java.util.UUID.randomUUID().toString()));
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.FREE, result.status().currentPlan());
-        assertEquals("SANDBOX_REJECTED", result.status().verificationStatus());
-    }
-
-    @Test void authorizedSandboxCannotReplaceAnyActiveProductionPlan() {
-        authorizeSandbox();
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(List.of(
-                sandboxBusiness(true, false, CLOCK.instant().plusSeconds(7200)),
-                subscription("eksper_plus_monthly", true, false, false, CLOCK.instant().plusSeconds(3600))),
-                List.of(), null, user.getBillingCustomerId()));
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.PLUS, result.status().currentPlan());
-        assertEquals("VERIFIED", result.status().verificationStatus());
-    }
-
-    @Test void sandboxCancellationRetainsAccessButRefundExpiryAndUnboundedReceiptDoNot() {
-        authorizeSandbox();
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(sandboxBusiness(false, false, CLOCK.instant().plusSeconds(3600))), List.of(), null, user.getBillingCustomerId()));
-        assertEquals(SubscriptionPlan.BUSINESS, service.sync(user.getEmail()).status().currentPlan());
-        for (var receipt : List.of(sandboxBusiness(true, true, CLOCK.instant().plusSeconds(3600)),
-                sandboxBusiness(false, false, CLOCK.instant()), sandboxBusiness(true, false, null))) {
-            when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                    List.of(receipt), List.of(), null, user.getBillingCustomerId()));
-            assertEquals(SubscriptionPlan.FREE, service.sync(user.getEmail()).status().currentPlan());
-        }
-    }
-
-    @Test void authorizedSandboxWebhookReverifiesOnceAndDuplicateDeliveryDoesNotGrantAgain() {
-        authorizeSandbox();
-        when(users.findByBillingCustomerId(user.getBillingCustomerId())).thenReturn(Optional.of(user));
-        when(webhookEvents.existsByProviderEventIdAndEnvironmentIn(eq("sandbox-renew"), any())).thenReturn(false, true);
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(sandboxBusiness(true, false, CLOCK.instant().plusSeconds(3600))), List.of(), null, user.getBillingCustomerId()));
-        String body = """
-                {"event":{"id":"sandbox-renew","type":"RENEWAL","environment":"SANDBOX","app_user_id":"%s"}}
-                """.formatted(user.getBillingCustomerId());
-        service.processRevenueCatWebhook("secret", null, body);
-        service.processRevenueCatWebhook("secret", null, body);
-        assertEquals(SubscriptionPlan.BUSINESS, user.getSubscriptionPlan());
-        verify(revenueCatClient, times(1)).getCustomer(user.getBillingCustomerId());
-        verify(webhookEvents, times(1)).save(any());
-    }
-
-    @Test void sandboxSubscriptionRevocationIsAppliedBySyncAndWebhook() {
-        var policy = authorizeSandbox();
-        when(policy.allowsSandboxSubscription(user)).thenReturn(false);
-        when(policy.sandboxSubscription(user)).thenReturn(true);
-        ReflectionTestUtils.setField(service, "sandboxPolicy", new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(""));
-        when(users.findByBillingCustomerId(user.getBillingCustomerId())).thenReturn(Optional.of(user));
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(sandboxBusiness(true, false, CLOCK.instant().plusSeconds(3600))), List.of(), null, user.getBillingCustomerId()));
-        user.setSubscriptionPlan(SubscriptionPlan.BUSINESS);
-        service.processRevenueCatWebhook("secret", null, """
-                {"event":{"id":"revoked","type":"EXPIRATION","environment":"SANDBOX","app_user_id":"%s"}}
-                """.formatted(user.getBillingCustomerId()));
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-        assertEquals("SANDBOX_REJECTED", service.sync(user.getEmail()).status().verificationStatus());
-    }
-
     @Test
-    void productionBusinessSyncRecoversDelayedWebhookAndIgnoresSandboxSubscription() {
-        var production = subscription("eksper_business_monthly:monthly", true, false, false,
+    void productionProSyncRecoversDelayedWebhookAndIgnoresSandboxSubscription() {
+        var production = subscription("eksper_pro_monthly:monthly", true, false, false,
                 CLOCK.instant().plusSeconds(3600));
         var sandbox = new RevenueCatSubscription("eksper_business_monthly", CLOCK.instant(),
                 CLOCK.instant().plusSeconds(7200), null, true, false, false, true, "play_store");
@@ -455,12 +393,12 @@ class BillingServiceTest {
                 new RevenueCatCustomer(List.of(sandbox, production), List.of(), null));
 
         var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.BUSINESS, result.status().currentPlan());
+        assertEquals(SubscriptionPlan.PRO, result.status().currentPlan());
         assertEquals("VERIFIED", result.status().verificationStatus());
         var saved = ArgumentCaptor.forClass(BillingSubscription.class);
         verify(subscriptions).save(saved.capture());
         assertFalse(saved.getValue().isSandbox());
-        assertEquals("eksper_business_monthly:monthly", saved.getValue().getProductId());
+        assertEquals("eksper_pro_monthly:monthly", saved.getValue().getProductId());
         verify(revenueCatClient).getCustomer(user.getBillingCustomerId());
         verifyNoInteractions(webhookEvents);
     }
@@ -472,15 +410,15 @@ class BillingServiceTest {
                 "app_user_id":"%s","product_id":"eksper_business_monthly"}}
                 """.formatted(user.getBillingCustomerId()));
         verifyNoInteractions(revenueCatClient, subscriptions);
-        verify(webhookEvents, never()).save(any());
+        verify(webhookEvents).save(any());
         assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
     }
 
     @Test
-    void sandboxBusinessRejectionPreservesAnExistingProductionPersonalPlan() {
+    void sandboxSubscriptionRejectionPreservesAnExistingProductionPersonalPlan() {
         var production = subscription("eksper_plus_monthly", true, false, false,
                 CLOCK.instant().plusSeconds(3600));
-        var sandbox = new RevenueCatSubscription("eksper_business_monthly", CLOCK.instant(),
+        var sandbox = new RevenueCatSubscription("eksper_pro_monthly", CLOCK.instant(),
                 CLOCK.instant().plusSeconds(7200), null, true, false, false, true, "play_store");
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(
                 new RevenueCatCustomer(List.of(production, sandbox), List.of(), null));
@@ -490,9 +428,9 @@ class BillingServiceTest {
     }
 
     @Test
-    void unrecognizedSkuCannotGrantBusiness() {
+    void unrecognizedSkuCannotGrantAnyPlan() {
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(customer(
-                subscription("other_business_monthly", true, false, false, CLOCK.instant().plusSeconds(3600))));
+                subscription("eksper_business_monthly", true, false, false, CLOCK.instant().plusSeconds(3600))));
         var result = service.sync(user.getEmail());
         assertEquals(SubscriptionPlan.FREE, result.status().currentPlan());
         assertEquals("NO_ACTIVE_SUBSCRIPTION", result.status().verificationStatus());
@@ -500,7 +438,7 @@ class BillingServiceTest {
 
     @Test
     void syncSkipsSandboxConsumablesAndPreservesRealPurchaseProcessing() {
-        var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
         var testPurchase = new com.gorkem.vehicle_inspector.client.RevenueCatPurchase(
                 "eksper_analysis_5", "test-order", CLOCK.instant(), true, "play_store", false);
@@ -516,7 +454,7 @@ class BillingServiceTest {
 
     @Test
     void allowlistedSandboxPurchaseAndMissedWebhookSyncUseSameEnvironmentAndStoreId() {
-        var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
         ReflectionTestUtils.setField(service, "sandboxPolicy",
                 new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
@@ -539,7 +477,7 @@ class BillingServiceTest {
     void clientAttributesAndAuthorizedAliasCannotAuthorizeExactBuyer() {
         ReflectionTestUtils.setField(service, "sandboxPolicy",
                 new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
-        var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
         service.processRevenueCatWebhook("secret", null, """
                 {"event":{"id":"foreign","type":"NON_RENEWING_PURCHASE","environment":"SANDBOX",
@@ -552,7 +490,7 @@ class BillingServiceTest {
 
     @Test
     void missingOrUnknownWebhookEnvironmentCannotGrantCredits() {
-        var credits = mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
+        var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
         for (String environment : List.of("null", "\"OTHER\"", "true")) {
             assertThrows(com.gorkem.vehicle_inspector.exception.InvalidBillingWebhookException.class,

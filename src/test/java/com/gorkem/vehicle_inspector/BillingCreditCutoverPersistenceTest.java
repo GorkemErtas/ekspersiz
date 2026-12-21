@@ -29,11 +29,11 @@ class BillingCreditCutoverPersistenceTest {
         fixture.jdbc.update("UPDATE users SET subscription_plan=?,subscription_started_at=?,subscription_expires_at=? WHERE id=?",
                 plan,fixture.now().minusDays(3),fixture.now().plusDays(27),owner.getId());
         fixture.jdbc.update("INSERT INTO billing_subscriptions(user_id,product_id,status,store,auto_renewing,sandbox,current_period_started_at,current_period_ends_at,last_synced_at,store_transaction_id,period_purchased_at) VALUES (?,?,'ACTIVE','app_store',TRUE,FALSE,?,?,?,'paid-before-cutover',?)",
-                owner.getId(),plan.equals("BUSINESS")?"eksper_business_monthly":"eksper_pro_monthly",
+                owner.getId(),"eksper_pro_monthly",
                 fixture.now().minusDays(3),fixture.now().plusDays(27),fixture.now(),Timestamp.from(fixture.clock.instant.minusSeconds(3*86400)));
     }
-    private long available(com.gorkem.vehicle_inspector.entity.User owner,boolean company) {
-        return fixture.inTx(() -> fixture.service.account(owner,company).balances().get("ANALYSIS").available());
+    private long available(com.gorkem.vehicle_inspector.entity.User owner) {
+        return fixture.inTx(() -> fixture.service.account(owner).balances().get("ANALYSIS").available());
     }
     @Test void unallocatedPersonalIncumbentReceivesOneInitialBudgetWithoutChangingPermanentCreditOrDebt() {
         active(fixture.user,"PRO");
@@ -47,26 +47,18 @@ class BillingCreditCutoverPersistenceTest {
         assertNotNull(fixture.jdbc.queryForObject("SELECT state_recorded_at FROM credit_purchases WHERE transaction_id='old-refund'",Timestamp.class));
         assertEquals(0,flyway().migrate().migrationsExecuted);
         assertTrue(fixture.jdbc.queryForObject("SELECT first_allocation FROM credit_subscription_cutover_rights WHERE resource='ANALYSIS'",Boolean.class));
-        assertEquals(12,available(fixture.user,false));
-        fixture.run(() -> { var r=fixture.service.reserve(fixture.user,false,"ANALYSIS","one","hash"); fixture.service.complete(fixture.user,r.token()); });
-        assertEquals(11,available(fixture.user,false)); assertEquals(11,available(fixture.user,false));
-        var balance=fixture.inTx(() -> fixture.service.account(fixture.user,false).balances().get("ANALYSIS"));
+        assertEquals(12,available(fixture.user));
+        fixture.run(() -> { var r=fixture.service.reserve(fixture.user,"ANALYSIS","one","hash"); fixture.service.complete(fixture.user,r.token()); });
+        assertEquals(11,available(fixture.user)); assertEquals(11,available(fixture.user));
+        var balance=fixture.inTx(() -> fixture.service.account(fixture.user).balances().get("ANALYSIS"));
         assertEquals(4,balance.permanent()); assertEquals(2,balance.debt());
-    }
-    @Test void activeBusinessCustomerWhoCreatesTheirFirstCompanyAfterCutoverKeepsTheInitialRight() {
-        active(fixture.user,"BUSINESS"); flyway().migrate();
-        fixture.jdbc.update("INSERT INTO business_accounts(id,company_name,created_at) VALUES (77,'First company',?)",fixture.now());
-        fixture.jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (77,?,'OWNER',?)",fixture.user.getId(),fixture.now());
-        assertEquals(100,available(fixture.user,true));
-        assertEquals(200,fixture.inTx(() -> fixture.service.account(fixture.user,true).balances().get("ASSISTANT").available()));
-        assertEquals(100,available(fixture.user,true));
     }
     @Test void transferBeforeTheInitialClaimStillSharesTheFirstCustomersSingleBudget() {
         active(fixture.user,"PRO"); flyway().migrate(); active(fixture.other,"PRO");
-        assertEquals(0,available(fixture.other,false));
-        assertEquals(10,available(fixture.user,false));
-        fixture.run(() -> { var r=fixture.service.reserve(fixture.user,false,"ANALYSIS","used","hash"); fixture.service.complete(fixture.user,r.token()); });
-        assertEquals(9,available(fixture.other,false)); assertEquals(9,available(fixture.user,false));
+        assertEquals(0,available(fixture.other));
+        assertEquals(10,available(fixture.user));
+        fixture.run(() -> { var r=fixture.service.reserve(fixture.user,"ANALYSIS","used","hash"); fixture.service.complete(fixture.user,r.token()); });
+        assertEquals(9,available(fixture.other)); assertEquals(9,available(fixture.user));
         assertEquals(10,fixture.jdbc.queryForObject("SELECT allocated FROM credit_subscription_periods WHERE resource='ANALYSIS'",Long.class));
     }
     @Test void anAlreadyIssuedAndFullyConsumedHistoricalPeriodNeverGetsASecondInitialBudget() {
@@ -76,7 +68,7 @@ class BillingCreditCutoverPersistenceTest {
                 account,fixture.now().minusDays(3),fixture.now().minusDays(3),fixture.now().plusDays(27));
         flyway().migrate();
         assertFalse(fixture.jdbc.queryForObject("SELECT first_allocation FROM credit_subscription_cutover_rights WHERE resource='ANALYSIS'",Boolean.class));
-        assertEquals(0,available(fixture.user,false)); assertEquals(0,available(fixture.user,false));
+        assertEquals(0,available(fixture.user)); assertEquals(0,available(fixture.user));
     }
     @Test void firstUseAfterAHistoricalTransferCannotMintAFullBudgetOverThePreviousOwnersRemainingBank() {
         active(fixture.user,"PRO"); active(fixture.other,"PRO");
@@ -85,10 +77,10 @@ class BillingCreditCutoverPersistenceTest {
         fixture.jdbc.update("INSERT INTO credit_wallets(account_id,resource,periodic,period_start,legacy_period_start,period_end) VALUES (?,'ANALYSIS',4,?,?,?)",
                 source,fixture.now().minusDays(3),fixture.now().minusDays(3),fixture.now().plusDays(27));
         flyway().migrate();
-        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,() -> available(fixture.user,false));
+        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,() -> available(fixture.user));
         assertEquals(0,fixture.jdbc.queryForObject("SELECT count(*) FROM credit_subscription_periods WHERE resource='ANALYSIS'",Integer.class));
-        assertEquals(4,available(fixture.other,false));
-        assertEquals(4,available(fixture.user,false));
+        assertEquals(4,available(fixture.other));
+        assertEquals(4,available(fixture.user));
         assertEquals(4,fixture.jdbc.queryForObject("SELECT allocated FROM credit_subscription_periods WHERE resource='ANALYSIS'",Long.class));
     }
     @Test void historicalAllocationLedgerPreventsReallocationEvenWhenTheOldWalletPeriodWasCleared() {
@@ -99,10 +91,10 @@ class BillingCreditCutoverPersistenceTest {
                 account,fixture.now().minusDays(3),account);
         flyway().migrate();
         assertFalse(fixture.jdbc.queryForObject("SELECT first_allocation FROM credit_subscription_cutover_rights WHERE resource='ANALYSIS'",Boolean.class));
-        assertEquals(0,available(fixture.user,false));
+        assertEquals(0,available(fixture.user));
     }
     @Test void sandboxEntitlementsAreExcludedFromTheProductionCutoverSnapshot() {
-        active(fixture.user,"BUSINESS");
+        active(fixture.user,"PRO");
         fixture.jdbc.update("UPDATE billing_subscriptions SET sandbox=TRUE WHERE user_id=?",fixture.user.getId());
         flyway().migrate();
         assertEquals(0,fixture.jdbc.queryForObject("SELECT count(*) FROM credit_subscription_cutover_rights",Integer.class));
@@ -113,7 +105,7 @@ class BillingCreditCutoverPersistenceTest {
         fixture.jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (77,?,'MEMBER',?)",fixture.user.getId(),fixture.now());
         flyway().migrate();
         assertTrue(fixture.jdbc.queryForObject("SELECT first_allocation FROM credit_subscription_cutover_rights WHERE resource='ANALYSIS'",Boolean.class));
-        assertEquals(10,available(fixture.user,false));
+        assertEquals(10,available(fixture.user));
     }
     @Test void v20FailureRollsBackItsSnapshotAndLeavesExistingFinancialRecordsUntouched() {
         active(fixture.user,"PRO");

@@ -1,14 +1,11 @@
 package com.gorkem.vehicle_inspector.service;
 
+import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException;
 import com.gorkem.vehicle_inspector.service.billing.CreditCatalog;
 import com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy;
-import com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy;
 import com.gorkem.vehicle_inspector.service.billing.SubscriptionPeriodCredits;
-import com.gorkem.vehicle_inspector.service.workspace.WorkspaceResolver;
-import com.gorkem.vehicle_inspector.service.workspace.WorkspaceType;
-import com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,46 +22,26 @@ public class CreditWalletService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final BillingSandboxPolicy sandboxPolicy;
-    private final BusinessBillingPolicy businessBilling;
     private final SubscriptionPeriodCredits subscriptionPeriods;
     public CreditWalletService(JdbcTemplate jdbc, Clock clock) { this(jdbc, clock, new BillingSandboxPolicy("")); }
-    public CreditWalletService(JdbcTemplate jdbc, Clock clock, BillingSandboxPolicy sandboxPolicy) {
-        this(jdbc, clock, sandboxPolicy, new BusinessBillingPolicy(jdbc, sandboxPolicy, clock));
-    }
     @Autowired
-    public CreditWalletService(JdbcTemplate jdbc, Clock clock, BillingSandboxPolicy sandboxPolicy, BusinessBillingPolicy businessBilling) {
-        this.jdbc=jdbc; this.clock=clock; this.sandboxPolicy=sandboxPolicy; this.businessBilling=businessBilling;
+    public CreditWalletService(JdbcTemplate jdbc, Clock clock, BillingSandboxPolicy sandboxPolicy) {
+        this.jdbc=jdbc; this.clock=clock; this.sandboxPolicy=sandboxPolicy;
         this.subscriptionPeriods=new SubscriptionPeriodCredits(jdbc);
     }
     public record Balance(long permanent, long periodic, long available, long debt, LocalDateTime periodEndsAt) {}
-    public record Account(String id, boolean business, boolean canPurchase, boolean owner, Map<String,Balance> balances,
+    public record Account(String id, boolean canPurchase, Map<String,Balance> balances,
                           long usedSlots, long totalSlots) {}
-    public record Overview(Account personal, Account company, List<CreditCatalog.Product> products) {}
     public record Reservation(UUID token, boolean completed) {}
     private LocalDateTime now() { return LocalDateTime.now(clock); }
     private static LocalDateTime date(Object value) { return value == null ? null : ((Timestamp)value).toLocalDateTime(); }
     private static long number(Map<String,Object> row, String key) { return ((Number)row.get(key)).longValue(); }
 
-    private String personal(User user) { return "user:" + user.getId(); }
-
-    @Transactional
-    public Overview overview(User user) {
-        var requested = WorkspaceResolver.requestedType();
-        Account personal = requested == WorkspaceType.BUSINESS ? null : account(user, false);
-        Account company = requested == WorkspaceType.PERSONAL || membership(user).isEmpty() ? null : account(user, true);
-        return new Overview(personal, company, CreditCatalog.products());
-    }
-
-    public List<Map<String,Object>> membership(User user) {
-        return jdbc.queryForList("SELECT business_account_id,role FROM business_members WHERE user_id=?", user.getId());
-    }
+    private String accountId(User user) { return "user:" + user.getId(); }
 
     @Transactional
     public void refreshSubscription(User user) {
-        lock(personal(user));
-        for (var member:membership(user)) {
-            if ("OWNER".equals(member.get("role"))) lock("business:"+number(member,"business_account_id"));
-        }
+        lock(accountId(user));
     }
 
     @Transactional
@@ -75,133 +52,82 @@ public class CreditWalletService {
         }
     }
 
-    private String resolve(User user, boolean business, boolean purchase) {
-        return resolve(user,business,purchase,true);
-    }
-
-    private String resolve(User user, boolean business, boolean purchase, boolean requireActive) {
-        if (!business) return personal(user);
-        var members = membership(user);
-        if (members.isEmpty()) throw new IllegalStateException("Şirket üyeliği bulunamadı.");
-        var member=members.getFirst();
-        if (purchase && !"OWNER".equals(member.get("role")))
-            throw new IllegalStateException("Şirket adına yalnızca şirket sahibi satın alabilir.");
-        long id=number(member,"business_account_id");
-        if (requireActive) businessBilling.requireActiveCompany(user, id);
-        else businessBilling.requireCompanyAccess(user, id);
-        return "business:"+id;
-    }
-
-    private void lock(String account) {
+    private SubscriptionPlan lock(String account) {
         jdbc.execute("SET LOCAL lock_timeout='3s'");
-        boolean company=account.startsWith("business:");
-        long id=Long.parseLong(account.substring(account.indexOf(':')+1));
-        jdbc.update("INSERT INTO credit_accounts(id,user_id,business_id) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                account,company?null:id,company?id:null);
+        if (!account.startsWith("user:")) throw new IllegalStateException("Geçersiz kredi hesabı.");
+        long id=Long.parseLong(account.substring("user:".length()));
+        jdbc.update("INSERT INTO credit_accounts(id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING",account,id);
         jdbc.queryForObject("SELECT id FROM credit_accounts WHERE id=? FOR UPDATE",String.class,account);
         for (String resource:List.of("ANALYSIS","ASSISTANT","SLOT"))
             jdbc.update("INSERT INTO credit_wallets(account_id,resource) VALUES (?,?) ON CONFLICT DO NOTHING",account,resource);
-        refreshPeriod(account,company,id);
+        SubscriptionPlan plan = refreshPeriod(account, id);
         for (var reservation:jdbc.queryForList("SELECT * FROM credit_reservations WHERE account_id=? AND state='RESERVED' AND expires_at<=?",account,now()))
             releaseLocked(reservation);
+        return plan;
     }
 
-    private void refreshPeriod(String account, boolean company, long id) {
-        String sql=company
-                ? "SELECT u.*,s.store,s.product_id,s.store_transaction_id,s.original_transaction_id,s.period_purchased_at FROM users u JOIN business_members m ON m.user_id=u.id LEFT JOIN billing_subscriptions s ON s.user_id=u.id WHERE m.business_account_id=? AND m.role='OWNER'"
-                : "SELECT u.*,s.store,s.product_id,s.store_transaction_id,s.original_transaction_id,s.period_purchased_at FROM users u LEFT JOIN billing_subscriptions s ON s.user_id=u.id WHERE u.id=?";
+    private SubscriptionPlan refreshPeriod(String account, long id) {
+        String sql = """
+                SELECT u.subscription_plan, u.subscription_started_at, u.subscription_expires_at, u.billing_customer_id,
+                       s.store, s.product_id, s.store_transaction_id, s.original_transaction_id, s.period_purchased_at, s.sandbox
+                FROM users u LEFT JOIN billing_subscriptions s ON s.user_id=u.id WHERE u.id=?
+                """;
         var users=jdbc.queryForList(sql,id);
         jdbc.update("UPDATE credit_wallets SET period_active=FALSE WHERE account_id=?",account);
-        if (users.isEmpty()) return;
+        if (users.isEmpty()) return SubscriptionPlan.FREE;
         var owner=users.getFirst();
         var start=date(owner.get("subscription_started_at"));
         var end=date(owner.get("subscription_expires_at"));
-        String plan=String.valueOf(owner.get("subscription_plan"));
-        boolean eligible=company ? plan.equals("BUSINESS") : Set.of("PLUS","PRO").contains(plan);
-        if (company) eligible = eligible && businessBilling.companyEntitlementActive(id);
-        if (!eligible || start==null || end==null || !end.isAfter(now())) {
-            return;
-        }
-        boolean sandbox = company && businessBilling.sandboxCompany(id);
+        var plan = SubscriptionPlan.valueOf((String) owner.get("subscription_plan"));
+        if (plan == SubscriptionPlan.FREE || Boolean.TRUE.equals(owner.get("sandbox"))
+                || end == null || !end.isAfter(now())) return SubscriptionPlan.FREE;
+        if (start == null) return plan;
         for (String resource:List.of("ANALYSIS","ASSISTANT")) {
             var wallet=jdbc.queryForMap("SELECT * FROM credit_wallets WHERE account_id=? AND resource=?",account,resource);
             var savedStart=date(wallet.get("period_start"));
             if (savedStart!=null && savedStart.isAfter(start)) continue;
-            int amount=company ? (resource.equals("ANALYSIS")?100:200)
-                    : resource.equals("ANALYSIS") ? (plan.equals("PRO")?10:5)
-                    : (plan.equals("PRO")?5:3)*Math.max(1,(int)java.time.temporal.ChronoUnit.DAYS.between(start,end));
-            // A fixed lifetime test budget, never replenished by accelerated sandbox renewals.
-            if (sandbox) amount=resource.equals("ANALYSIS")?BusinessBillingPolicy.SANDBOX_ANALYSES:BusinessBillingPolicy.SANDBOX_ASSISTANT;
-            if (!sandbox) {
-                var period=subscriptionPeriods.bind(account,resource,wallet,owner,start,amount,now());
-                if (period!=null) {
-                    jdbc.update("UPDATE credit_wallets SET periodic=?,period_start=?,period_end=?,subscription_period_key=?,period_active=TRUE WHERE account_id=? AND resource=?",
-                            period.remaining(),start,end,period.key(),account,resource);
-                } else if (start.equals(savedStart) && start.equals(date(wallet.get("legacy_period_start")))) {
-                    // Existing issued credits remain usable without inventing historical receipt identity.
-                    jdbc.update("UPDATE credit_wallets SET period_end=?,period_active=TRUE WHERE account_id=? AND resource=?",end,account,resource);
-                }
-                continue;
+            int amount = resource.equals("ANALYSIS") ? plan.monthlyAnalyses()
+                    : plan.dailyAssistantQuestions() * Math.max(1, (int) java.time.temporal.ChronoUnit.DAYS.between(start, end));
+            var period=subscriptionPeriods.bind(account,resource,wallet,owner,start,amount,now());
+            if (period!=null) {
+                jdbc.update("UPDATE credit_wallets SET periodic=?,period_start=?,period_end=?,subscription_period_key=?,period_active=TRUE WHERE account_id=? AND resource=?",
+                        period.remaining(),start,end,period.key(),account,resource);
+            } else if (start.equals(savedStart) && start.equals(date(wallet.get("legacy_period_start")))) {
+                // Existing issued credits remain usable without inventing historical receipt identity.
+                jdbc.update("UPDATE credit_wallets SET period_end=?,period_active=TRUE WHERE account_id=? AND resource=?",end,account,resource);
             }
-            String key="sandbox-budget:"+account+":"+resource;
-            int inserted=jdbc.update("INSERT INTO credit_events(event_key,account_id,resource,amount,reason) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",key,account,resource,amount,"SANDBOX_SUBSCRIPTION");
-            if (inserted>0) jdbc.update("UPDATE credit_wallets SET periodic=?,period_start=?,period_end=? WHERE account_id=? AND resource=? AND (period_start IS NULL OR period_start<=?)",amount,start,end,account,resource,start);
-            // A grace extension changes expiry, never grants a second allocation.
-            jdbc.update("UPDATE credit_wallets SET period_end=? WHERE account_id=? AND resource=?",end,account,resource);
-            jdbc.update("UPDATE credit_wallets SET period_active=TRUE WHERE account_id=? AND resource=? AND period_start IS NOT NULL",account,resource);
         }
+        return plan;
     }
 
     @Transactional
-    public Account account(User user, boolean business) {
-        String id=resolve(user,business,false,false);
-        lock(id);
+    public Account account(User user) {
+        String id=accountId(user);
+        int base = lock(id).vehicleSlots();
         Map<String,Balance> balances=new LinkedHashMap<>();
         for (var row:jdbc.queryForList("SELECT * FROM credit_wallets WHERE account_id=?",id)) {
             long p=number(row,"permanent"),period=spendablePeriodic(row),debt=number(row,"debt");
             balances.put((String)row.get("resource"),new Balance(p,period,Math.max(0,p+period-debt),debt,date(row.get("period_end"))));
         }
-        long base=business?10:1;
-        if (!business) {
-            // Preserve the paid legacy vehicle allowance until its paid period ends.
-            var rows=jdbc.queryForList("SELECT subscription_plan,subscription_expires_at FROM users WHERE id=?",user.getId());
-            var row=rows.getFirst(); var end=date(row.get("subscription_expires_at"));
-            if (end!=null && end.isAfter(now())) base=switch(String.valueOf(row.get("subscription_plan"))) { case "PLUS" -> 3; case "PRO" -> 10; default -> 1; };
-        }
-        long used=jdbc.queryForObject("SELECT COUNT(*) FROM vehicles WHERE NOT archived AND " +(business?"business_account_id":"user_id")+"=?",Long.class,Long.parseLong(id.split(":")[1]));
-        boolean owner=!business || "OWNER".equals(membership(user).getFirst().get("role"));
-        boolean canPurchase=owner;
-        if (business) {
-            try { resolve(user,true,false); } catch (IllegalStateException inactive) { canPurchase=false; }
-            if (businessBilling.sandboxCompany(Long.parseLong(id.substring("business:".length())))) canPurchase=false;
-        }
-        return new Account(id,business,canPurchase,owner,Map.copyOf(balances),used,base+balances.get("SLOT").available());
+        long used=jdbc.queryForObject("SELECT COUNT(*) FROM vehicles WHERE NOT archived AND user_id=?",Long.class,user.getId());
+        return new Account(id,true,Map.copyOf(balances),used,base+balances.get("SLOT").available());
     }
 
     @Transactional
-    public void validateSlots(User user, boolean business) {
-        var account=account(user,business);
+    public long validateSlots(User user) {
+        var account=account(user);
         if (account.usedSlots()>=account.totalSlots()) throw new IllegalStateException(
                 "Araç kapasitesi dolu ("+account.usedSlots()+"/"+account.totalSlots()+"). Krediler ve Paketler ekranından araç slotu satın alın.");
+        return account.usedSlots();
     }
 
     @Transactional
-    public void validateBusinessSlots(long businessId) {
-        String account="business:"+businessId; lock(account);
-        if (!businessBilling.companyEntitlementActive(businessId)) throw new IllegalStateException("Yeni şirket aracı eklemek için Business aboneliğinizi yenileyin.");
-        long extras=jdbc.queryForObject("SELECT GREATEST(0,permanent-debt) FROM credit_wallets WHERE account_id=? AND resource='SLOT'",Long.class,account);
-        long used=jdbc.queryForObject("SELECT COUNT(*) FROM vehicles WHERE business_account_id=? AND NOT archived",Long.class,businessId);
-        if (used>=10+extras) throw new IllegalStateException("Şirket araç kapasitesi dolu ("+used+"/"+(10+extras)+"). Şirket sahibi ek araç slotu satın alabilir.");
-    }
-
-    @Transactional
-    public Reservation reserve(User user, boolean business, String resource, String operationKey, String requestHash) {
+    public Reservation reserve(User user, String resource, String operationKey, String requestHash) {
         jdbc.execute("SET LOCAL lock_timeout='3s'");
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",Object.class,"credit-user:"+user.getId());
         if (!Set.of("ANALYSIS","ASSISTANT").contains(resource) || operationKey==null || operationKey.length()>160)
             throw new IllegalArgumentException("Geçersiz kredi işlemi.");
-        String account=resolve(user,business,false);
-        WorkspaceResolver.requireAccount(user.getId(), account);
+        String account=accountId(user);
         lock(account);
         // Serialize duplicate requests, including a retry after an expired lease.
         var existing=jdbc.queryForList("SELECT * FROM credit_reservations WHERE account_id=? AND resource=? AND operation_key=? AND state<>'RELEASED'",account,resource,operationKey);
@@ -230,16 +156,17 @@ public class CreditWalletService {
     }
 
     private Map<String,Object> owned(User user, UUID token) {
-        var rows=jdbc.queryForList("SELECT * FROM credit_reservations WHERE token=? AND user_id=?",token,user.getId());
+        String account = accountId(user);
+        lock(account);
+        var rows = jdbc.queryForList("SELECT * FROM credit_reservations WHERE token=? AND user_id=? AND account_id=?",
+                token, user.getId(), account);
         if (rows.isEmpty()) throw new IllegalStateException("Kredi rezervasyonu bulunamadı.");
-        lock((String)rows.getFirst().get("account_id"));
-        return jdbc.queryForMap("SELECT * FROM credit_reservations WHERE token=?",token);
+        return rows.getFirst();
     }
 
     @Transactional
     public void complete(User user, UUID token) {
         var r=owned(user,token);
-        assertReservationAccess(user, r);
         if ("COMPLETED".equals(r.get("state"))) return;
         if (!"RESERVED".equals(r.get("state")) || !date(r.get("expires_at")).isAfter(now()))
             throw new IllegalStateException("İşlem zaman aşımına uğradı; kredi iade edildi. Tekrar deneyin.");
@@ -251,7 +178,6 @@ public class CreditWalletService {
     @Transactional
     public void assertReservation(User user,UUID token) {
         var r=owned(user,token);
-        assertReservationAccess(user, r);
         if (!"RESERVED".equals(r.get("state")) || !date(r.get("expires_at")).isAfter(now()))
             throw new IllegalStateException("Kredi rezervasyonunun süresi doldu. Lütfen tekrar deneyin.");
     }
@@ -264,27 +190,8 @@ public class CreditWalletService {
 
     @Transactional(readOnly=true)
     public String response(User user,UUID token) {
-        var reservation = jdbc.queryForMap("SELECT * FROM credit_reservations WHERE token=? AND user_id=?",token,user.getId());
-        assertReservationAccess(user, reservation, false);
-        return jdbc.queryForObject("SELECT response_json FROM credit_reservations WHERE token=? AND user_id=? AND state='COMPLETED'",String.class,token,user.getId());
-    }
-
-    private void assertReservationAccess(User user, Map<String,Object> reservation) {
-        assertReservationAccess(user, reservation, true);
-    }
-
-    private void assertReservationAccess(User user, Map<String,Object> reservation, boolean lockMembership) {
-        String account = (String)reservation.get("account_id");
-        WorkspaceResolver.requireAccount(user.getId(), account);
-        if (account.startsWith("business:")) {
-            long businessId = Long.parseLong(account.substring("business:".length()));
-            // Lock only at completion; a concurrent removal must serialize with
-            // consumption. Release deliberately remains possible after removal.
-            var membership = jdbc.queryForList("SELECT user_id FROM business_members WHERE user_id=? AND business_account_id=?" + (lockMembership ? " FOR SHARE" : ""), user.getId(), businessId);
-            if (membership.isEmpty() || !account.equals(resolve(user, true, false))) {
-                throw new WorkspaceAccessDeniedException();
-            }
-        }
+        return jdbc.queryForObject("SELECT response_json FROM credit_reservations WHERE token=? AND user_id=? AND account_id=? AND state='COMPLETED'",
+                String.class,token,user.getId(),accountId(user));
     }
 
     @Transactional
@@ -295,7 +202,7 @@ public class CreditWalletService {
 
     @Transactional(readOnly=true)
     public boolean reservationActive(User user,UUID token) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_reservations WHERE token=? AND user_id=? AND state='RESERVED' AND expires_at>?)",Boolean.class,token,user.getId(),now()));
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_reservations WHERE token=? AND user_id=? AND account_id=? AND state='RESERVED' AND expires_at>?)",Boolean.class,token,user.getId(),accountId(user),now()));
     }
 
     private void releaseLocked(Map<String,Object> r) {
@@ -319,14 +226,7 @@ public class CreditWalletService {
     public UUID preparePurchase(User user, String productId) {
         var product=CreditCatalog.find(productId);
         if (product==null) throw new IllegalArgumentException("Ürün bulunamadı.");
-        var workspace = WorkspaceResolver.requestedType();
-        if (workspace != null && (workspace == WorkspaceType.BUSINESS) != product.business()) {
-            throw new WorkspaceAccessDeniedException();
-        }
-        String account=resolve(user,product.business(),true);
-        if (product.business() && businessBilling.sandboxCompany(Long.parseLong(account.substring("business:".length()))))
-            throw new IllegalStateException("Test şirketlerinde ücretli ek paketler kullanılamaz. Sınırlı test kredilerini kullanın.");
-        if (WorkspaceResolver.requestedType() != null) WorkspaceResolver.requireAccount(user.getId(), account);
+        String account=accountId(user);
         lock(account);
         UUID id=UUID.randomUUID();
         jdbc.update("INSERT INTO credit_purchase_intents(id,customer_id,product_id,account_id,created_at,expires_at) VALUES (?,?,?,?,?,?)",id,user.ensureBillingCustomerId(),productId,account,now(),now().plusDays(30));
@@ -366,8 +266,7 @@ public class CreditWalletService {
     public void reconcilePurchaseState(User user,String productId,String transactionId,LocalDateTime purchasedAt,
             boolean sandbox,java.time.Instant observedAt,java.time.Instant syncStartedAt,boolean refunded) {
         if(observedAt==null || syncStartedAt==null) return;
-        if (productId==null || (CreditCatalog.find(productId)==null
-                && !Set.of("analysis_1","analysis_3","analysis_10").contains(productId))) return;
+        if (!CreditCatalog.isConsumable(productId)) return;
         if (sandbox && !sandboxPolicy.allowsPurchase(user,productId)) return;
         // Remember whether this is a newly attributed purchase: its grant and refund must be atomic.
         lockPurchases(java.util.List.of(transactionId));
@@ -397,7 +296,7 @@ public class CreditWalletService {
         String environment = sandbox ? "SANDBOX" : "PRODUCTION";
         jdbc.execute("SET LOCAL lock_timeout='3s'");
         var product=CreditCatalog.find(productId);
-        int legacy=switch(productId==null?"":productId) { case "analysis_1" -> 1; case "analysis_3" -> 3; case "analysis_10" -> 10; default -> 0; };
+        int legacy=CreditCatalog.legacyQuantity(productId);
         if (product==null && legacy==0) return;
         if (transactionId==null || transactionId.isBlank()) throw new IllegalArgumentException("Satın alma işlem kimliği eksik.");
         // PostgreSQL transaction lock makes global transaction ownership independent of the current account.
@@ -425,17 +324,14 @@ public class CreditWalletService {
             return;
         }
         if (user==null) throw new IllegalArgumentException("Satın alma müşterisi bulunamadı.");
-        String account=personal(user);
+        String account=accountId(user);
         if (product!=null) {
             if (purchasedAt==null) throw new IllegalStateException("Satın alım tarihi eksik.");
             var intents=jdbc.queryForList("SELECT account_id FROM credit_purchase_intents WHERE customer_id=? AND product_id=? AND created_at<=? AND expires_at>=? ORDER BY created_at DESC LIMIT 1",user.ensureBillingCustomerId(),productId,purchasedAt,purchasedAt);
             // Unattributed purchases stay unconfirmed; a foreign restore must not block
             // synchronizing subsequent purchases or subscription status for this customer.
-            if (intents.isEmpty()) return;
-            account=(String)intents.getFirst().get("account_id");
+            if (intents.isEmpty() || !account.equals(intents.getFirst().get("account_id"))) return;
         }
-        // Even a delayed production receipt cannot deliver real credits into an isolated test company.
-        if (account.startsWith("business:") && businessBilling.sandboxCompany(Long.parseLong(account.substring("business:".length())))) return;
         String resource=product==null?"ANALYSIS":product.resource(); int amount=product==null?legacy:product.quantity();
         if (sandbox) {
             // All free test delivery paths are finite, including the existing personal consumable path.
@@ -444,7 +340,7 @@ public class CreditWalletService {
                     "sandbox-delivery:"+user.getBillingCustomerId());
             long delivered=jdbc.queryForObject("SELECT COALESCE(SUM(quantity),0) FROM credit_purchases WHERE customer_id=? AND environment='SANDBOX' AND resource=?",
                     Long.class,user.getBillingCustomerId(),resource);
-            if (delivered+amount> sandboxPolicy.personalCreditLimit(resource)) return;
+            if (delivered+amount> sandboxPolicy.creditLimit(resource)) return;
         }
         lock(account);
         boolean alreadyRefunded=old!=null && Boolean.TRUE.equals(old.get("refunded"));
@@ -501,12 +397,13 @@ public class CreditWalletService {
 
     @Transactional(readOnly=true)
     public boolean purchaseConfirmed(User user,String transaction) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_purchases WHERE transaction_id=? AND customer_id=? AND NOT refunded AND account_id IS NOT NULL AND (environment<>'SANDBOX' OR ?))",Boolean.class,transaction,user.ensureBillingCustomerId(),sandboxPolicy.allows(user)));
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM credit_purchases WHERE transaction_id=? AND customer_id=? AND NOT refunded AND account_id=? AND (environment<>'SANDBOX' OR ?))",
+                Boolean.class,transaction,user.ensureBillingCustomerId(),accountId(user),sandboxPolicy.allows(user)));
     }
 
     @Transactional
     public void grantWelcome(User user, String deviceHash, String identityHash) {
-        String account=personal(user); lock(account);
+        String account=accountId(user); lock(account);
         int claimed=jdbc.update("INSERT INTO credit_welcome_claims(device_hash,identity_hash,account_id) VALUES (?,?,?) ON CONFLICT DO NOTHING",deviceHash,identityHash,account);
         if (claimed==0) return;
         for (String resource:List.of("ANALYSIS","ASSISTANT")) {

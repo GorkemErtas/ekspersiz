@@ -4,11 +4,6 @@ import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.service.CreditWalletService;
 import com.gorkem.vehicle_inspector.service.billing.CreditCatalog;
 import com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy;
-import com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy;
-import com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException;
-import com.gorkem.vehicle_inspector.service.workspace.BusinessWorkspaceAccess;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,7 +32,7 @@ class CreditWalletPersistenceTest {
     <T> T inTx(Supplier<T> action) {return tx.execute(status -> action.get());}
     void run(Runnable action) {tx.executeWithoutResult(status -> action.run());}
     LocalDateTime now(){return LocalDateTime.now(clock);}
-    @BeforeAll void schema() throws Exception { schema(21); }
+    @BeforeAll void schema() throws Exception { schema(23); }
     void schema(int lastVersion) throws Exception {
         String url=System.getProperty("credit.test.jdbc-url");
         var ds=new DriverManagerDataSource(url,System.getProperty("credit.test.username","credit_test"),"");
@@ -90,7 +85,7 @@ class CreditWalletPersistenceTest {
         service=new CreditWalletService(jdbc,clock);
     }
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE credit_accounts,users,business_accounts,credit_subscription_periods,credit_subscription_cutover_rights,credit_subscription_legacy_allocations,credit_subscription_receipts,credit_subscription_period_identity CASCADE");
+        jdbc.execute("TRUNCATE credit_accounts,users,credit_subscription_periods,credit_subscription_cutover_rights,credit_subscription_legacy_allocations,credit_subscription_receipts,credit_subscription_period_identity CASCADE");
         clock.instant=Instant.parse("2026-10-19T10:00:00Z");
         // Fixtures below model purchases after the new writer was installed.
         jdbc.update("UPDATE credit_subscription_cutover SET installed_at=?",java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(31))));
@@ -108,18 +103,33 @@ class CreditWalletPersistenceTest {
         if (CreditCatalog.find(product)!=null) run(() -> service.preparePurchase(u,product));
         run(() -> service.purchase(u,product,transaction,now(),false));
     }
-    long balance(User u,String resource) {return inTx(() -> service.account(u,false).balances().get(resource).available());}
-    CreditWalletService.Reservation reserve(User u,String key) {return inTx(() -> service.reserve(u,false,"ANALYSIS",key,"same"));}
+    long balance(User u,String resource) {return inTx(() -> service.account(u).balances().get(resource).available());}
+    CreditWalletService.Reservation reserve(User u,String key) {return inTx(() -> service.reserve(u,"ANALYSIS",key,"same"));}
     @Test void catalogHasExactDiscounts() {
         assertEquals("189.95",CreditCatalog.find("eksper_analysis_5").referencePrice().toString());
         assertEquals("639.84",CreditCatalog.find("eksper_analysis_20").referencePrice().toString());
         assertEquals("159.84",CreditCatalog.find("eksper_assistant_20").referencePrice().toString());
-        assertEquals("4999.99",CreditCatalog.BUSINESS_PRICE.toString());
+        assertEquals(11, CreditCatalog.products().size());
+        assertNull(CreditCatalog.find("eksper_analysis_5_business"));
     }
     @Test void purchasesAreGloballyIdempotentAndIndependent() {
         buy(user,"eksper_analysis_5","a");buy(user,"eksper_analysis_5","a");
         buy(other,"eksper_analysis_5","a");buy(user,"eksper_assistant_10","b");
         assertEquals(5,balance(user,"ANALYSIS"));assertEquals(10,balance(user,"ASSISTANT"));assertEquals(0,balance(other,"ANALYSIS"));
+    }
+    @Test void onlyTheOwnerCanCompleteReleaseOrReadAReservation() {
+        buy(user,"eksper_analysis_1","private");
+        var token=reserve(user,"key").token();
+        assertFalse(inTx(() -> service.reservationActive(other,token)));
+        run(() -> service.release(other,token));
+        assertTrue(inTx(() -> service.reservationActive(user,token)));
+        assertThrows(IllegalStateException.class,() -> run(() -> service.complete(other,token)));
+        run(() -> service.completeWithResponse(user,token,"private result"));
+        assertThrows(org.springframework.dao.EmptyResultDataAccessException.class,
+                () -> inTx(() -> service.response(other,token)));
+        assertEquals("private result",inTx(() -> service.response(user,token)));
+        assertEquals(0,balance(user,"ANALYSIS"));
+        assertEquals(0,balance(other,"ANALYSIS"));
     }
     @Test void reservationReleaseExpiryAndStaleCompletion() {
         buy(user,"eksper_analysis_1","a");var first=reserve(user,"first");assertEquals(0,balance(user,"ANALYSIS"));
@@ -158,156 +168,6 @@ class CreditWalletPersistenceTest {
         jdbc.update("DELETE FROM users WHERE id=?",user.getId());
         run(() -> service.grantWelcome(other,"device-c","identity-a"));assertEquals(0,balance(other,"ANALYSIS"));
     }
-    void company() {
-        jdbc.update("UPDATE users SET subscription_plan='BUSINESS',subscription_started_at=?,subscription_expires_at=? WHERE id=?",now().minusDays(3),now().plusDays(27),user.getId());
-        jdbc.update("INSERT INTO business_accounts(id,company_name,created_at) VALUES (77,'Test',?)",now());
-        jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (77,?,'OWNER',?),(77,?,'MEMBER',?)",user.getId(),now(),other.getId(),now());
-        jdbc.update("INSERT INTO billing_subscriptions(user_id,product_id,status,store,auto_renewing,sandbox,current_period_started_at,current_period_ends_at,last_synced_at,store_transaction_id,period_purchased_at) VALUES (?,'eksper_business_monthly:monthly','ACTIVE','play_store',TRUE,FALSE,?,?,?,'company-period-1',?)",
-                user.getId(),now().minusDays(3),now().plusDays(27),now(),java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(3))));
-    }
-
-    BusinessBillingPolicy testCompany() {
-        user.setSubscriptionPlan(com.gorkem.vehicle_inspector.entity.SubscriptionPlan.BUSINESS);
-        user.setSubscriptionStartedAt(now());
-        user.setSubscriptionExpiresAt(now().plusMinutes(5));
-        jdbc.update("UPDATE users SET subscription_plan='BUSINESS',subscription_started_at=?,subscription_expires_at=? WHERE id=?",now(),now().plusMinutes(5),user.getId());
-        jdbc.update("INSERT INTO billing_subscriptions(user_id,product_id,status,store,auto_renewing,sandbox,current_period_started_at,current_period_ends_at,last_synced_at) VALUES (?,'eksper_business_monthly:monthly','ACTIVE','play_store',TRUE,TRUE,?,?,?)",user.getId(),now(),now().plusMinutes(5),now());
-        jdbc.update("INSERT INTO business_accounts(id,company_name,created_at,sandbox) VALUES (77,'Isolated test',?,TRUE)",now());
-        jdbc.update("INSERT INTO business_members(business_account_id,user_id,role,joined_at) VALUES (77,?,'OWNER',?),(77,?,'MEMBER',?)",user.getId(),now(),other.getId(),now());
-        var testers = new BillingSandboxPolicy(user.getBillingCustomerId()+","+other.getBillingCustomerId());
-        service = new CreditWalletService(jdbc, clock, testers);
-        return new BusinessBillingPolicy(jdbc, testers, clock);
-    }
-
-    @ParameterizedTest @ValueSource(booleans={false,true})
-    void workspaceAccessFollowsOwnerLifecycleAndRetainsPersonalAndCompanyData(boolean sandbox) {
-        buy(other,"eksper_analysis_5","personal-before-expiry");
-        var policy = new BusinessBillingPolicy(jdbc,new BillingSandboxPolicy(user.getBillingCustomerId()+","+other.getBillingCustomerId()),clock);
-        if (sandbox) testCompany(); else company();
-        jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (?,'PERSONAL01','Test','Car',2024,0,FALSE,FALSE)",other.getId());
-        jdbc.update("INSERT INTO vehicles(business_account_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (77,'COMPANY01','Test','Car',2024,0,FALSE,FALSE)");
-        assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(user,77));
-        assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(other,77)); // MEMBER is personally FREE.
-        jdbc.update("UPDATE billing_subscriptions SET status='CANCELLED',auto_renewing=FALSE WHERE user_id=?",user.getId());
-        assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(other,77));
-        jdbc.update("UPDATE users SET subscription_expires_at=? WHERE id=?",now(),user.getId());
-        assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_EXPIRED,policy.workspaceAccess(user,77));
-        assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_EXPIRED,policy.workspaceAccess(other,77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> run(() -> service.reserve(other,true,"ANALYSIS","expired-owner","hash")));
-        // A member's personal paid plan cannot replace the company's owner entitlement.
-        jdbc.update("UPDATE users SET subscription_plan='BUSINESS',subscription_expires_at=? WHERE id=?",now().plusDays(30),other.getId());
-        assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_EXPIRED,policy.workspaceAccess(other,77));
-        assertEquals(5,balance(other,"ANALYSIS"));
-        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM business_members WHERE business_account_id=77",Integer.class));
-        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM vehicles WHERE plate IN ('PERSONAL01','COMPANY01')",Integer.class));
-        jdbc.update("UPDATE users SET subscription_expires_at=? WHERE id=?",now().plusDays(30),user.getId());
-        assertEquals(BusinessWorkspaceAccess.ACTIVE,policy.workspaceAccess(other,77));
-        jdbc.update("UPDATE users SET subscription_plan='FREE',subscription_expires_at=NULL WHERE id=?",user.getId());
-        jdbc.update("UPDATE billing_subscriptions SET status='EXPIRED',current_period_ends_at=? WHERE user_id=?",now().plusDays(30),user.getId());
-        assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_INACTIVE,policy.workspaceAccess(other,77)); // Refund before period end.
-        jdbc.update("UPDATE billing_subscriptions SET current_period_ends_at=? WHERE user_id=?",now().minusSeconds(1),user.getId());
-        assertEquals(BusinessWorkspaceAccess.SUBSCRIPTION_EXPIRED,policy.workspaceAccess(other,77));
-    }
-
-    @Test void sandboxBusinessBudgetIsIsolatedAndNeverRefilledByAcceleratedRenewals() {
-        buy(user,"eksper_analysis_5","personal-before-test");
-        var policy = testCompany();
-        assertTrue(policy.sandboxSubscription(user));
-        assertTrue(inTx(() -> service.account(user,true)).business());
-        assertEquals(3,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
-        assertEquals(10,inTx(() -> service.account(user,true).balances().get("ASSISTANT").available()));
-        for (int i=0;i<3;i++) {
-            final int operation=i;
-            run(() -> { var r=service.reserve(user,true,"ANALYSIS","test:"+operation,"same"); service.complete(user,r.token()); });
-        }
-        assertThrows(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException.class,
-                () -> run(() -> service.reserve(user,true,"ANALYSIS","exhausted","same")));
-        for (int renewal=0;renewal<3;renewal++) {
-            clock.instant=clock.instant.plusSeconds(60);
-            jdbc.update("UPDATE users SET subscription_started_at=?,subscription_expires_at=? WHERE id=?",now(),now().plusMinutes(5),user.getId());
-            assertEquals(0,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        }
-        assertEquals(5,balance(user,"ANALYSIS"));
-        assertEquals(0,balance(other,"ANALYSIS"));
-        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE reason='SANDBOX_SUBSCRIPTION'",Integer.class));
-        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE reason='SUBSCRIPTION'",Integer.class));
-    }
-
-    @Test void removingTesterAuthorizationRevokesWorkspaceAndWalletBeforeAnyProviderSync() {
-        testCompany();
-        var reservation=inTx(() -> service.reserve(user,true,"ANALYSIS","in-flight","same"));
-        var revoked=new BusinessBillingPolicy(jdbc,new BillingSandboxPolicy(""),clock);
-        assertEquals(BusinessWorkspaceAccess.SANDBOX_NOT_AUTHORIZED,revoked.workspaceAccess(user,77));
-        assertEquals(BusinessWorkspaceAccess.SANDBOX_NOT_AUTHORIZED,revoked.workspaceAccess(other,77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> revoked.requireCompanyAccess(user,77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> revoked.requireCompanyAccess(other,77));
-        var plans=new com.gorkem.vehicle_inspector.service.SubscriptionService(
-                mock(com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository.class),
-                mock(com.gorkem.vehicle_inspector.repository.VehicleRepository.class),clock);
-        ReflectionTestUtils.setField(plans,"businessBilling",revoked);
-        assertEquals(com.gorkem.vehicle_inspector.entity.SubscriptionPlan.FREE,plans.getEffectivePlan(user));
-        service=new CreditWalletService(jdbc,clock,new BillingSandboxPolicy(""));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> run(() -> service.complete(user,reservation.token())));
-        run(() -> service.release(user,reservation.token())); // Safe release never needs active authorization.
-        assertTrue(inTx(() -> service.account(user,false)).canPurchase());
-    }
-
-    @Test void sandboxInvitationsAndExistingMembershipsCannotGiveRealUsersAccess() {
-        testCompany();
-        var ownerOnly=new BusinessBillingPolicy(jdbc,new BillingSandboxPolicy(user.getBillingCustomerId()),clock);
-        assertThrows(IllegalStateException.class,() -> ownerOnly.requireInvitation(user,other,77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> ownerOnly.requireCompanyAccess(other,77));
-        var both=new BusinessBillingPolicy(jdbc,new BillingSandboxPolicy(user.getBillingCustomerId()+","+other.getBillingCustomerId()),clock);
-        assertDoesNotThrow(() -> both.requireInvitation(user,other,77));
-        clock.instant=clock.instant.plusSeconds(301);
-        assertThrows(WorkspaceAccessDeniedException.class,() -> both.requireCompanyAccess(other,77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> both.requireInvitation(user,other,77));
-    }
-
-    @Test void sandboxEntitlementsCannotActivateRealCompaniesOrChangeTheirEnvironment() {
-        company();
-        var policy=new BusinessBillingPolicy(jdbc,new BillingSandboxPolicy(user.getBillingCustomerId()),clock);
-        assertFalse(policy.allowsSandboxSubscription(user));
-        assertThrows(org.springframework.dao.DataAccessException.class,
-                () -> jdbc.update("UPDATE business_accounts SET sandbox=TRUE WHERE id=77"));
-        jdbc.update("UPDATE billing_subscriptions SET status='ACTIVE',sandbox=TRUE,auto_renewing=TRUE WHERE user_id=?",user.getId());
-        assertFalse(policy.companyEntitlementActive(77));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> policy.requireCompanyAccess(other,77));
-        assertEquals(0,balance(user,"ANALYSIS"));
-    }
-
-    @Test void productionReceiptsAndPaidAddonsCannotEnterTestCompanyWallets() {
-        buy(user,"eksper_analysis_5","personal-real");
-        testCompany();
-        assertFalse(inTx(() -> service.account(user,true)).canPurchase());
-        assertThrows(IllegalStateException.class,() -> run(() -> service.preparePurchase(user,"eksper_analysis_5_business")));
-        jdbc.update("INSERT INTO credit_purchase_intents(id,customer_id,product_id,account_id,created_at,expires_at) VALUES (?,?,?,'business:77',?,?)",
-                UUID.randomUUID(),user.getBillingCustomerId(),"eksper_analysis_5_business",now(),now().plusDays(1));
-        run(() -> service.purchase(user,"eksper_analysis_5_business","foreign-real-wallet",now(),false,false));
-        assertEquals(3,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        assertEquals(5,balance(user,"ANALYSIS"));
-        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_purchases WHERE transaction_id='foreign-real-wallet'",Integer.class));
-    }
-
-    @Test void concurrentSandboxConsumptionCannotExceedTheFixedBudget() throws Exception {
-        testCompany();
-        var pool=Executors.newFixedThreadPool(6); var gate=new CountDownLatch(1);
-        try {
-            List<Future<Boolean>> jobs=new ArrayList<>();
-            for(int i=0;i<6;i++) {
-                final int operation=i;
-                jobs.add(pool.submit(() -> { gate.await(); try {
-                    run(() -> { var r=service.reserve(user,true,"ANALYSIS","race-test:"+operation,"same"); service.complete(user,r.token()); });
-                    return true;
-                } catch(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException exhausted) { return false; } }));
-            }
-            gate.countDown(); int successes=0;
-            for(var job:jobs) if(job.get(15,TimeUnit.SECONDS)) successes++;
-            assertEquals(3,successes);
-            assertEquals(0,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        } finally {pool.shutdownNow();}
-    }
-
     @Test void personalSandboxConsumablesHaveAFiniteBudgetAndRefundsCannotResetIt() {
         buy(user,"eksper_analysis_5","paid-before-test");
         run(() -> service.preparePurchase(user,"eksper_analysis_20"));
@@ -346,105 +206,11 @@ class CreditWalletPersistenceTest {
     }
 
 
-    @AfterEach void clearWorkspaceRequest() {
-        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-    }
-
-    @Test void membershipAndWorkspaceSwitchingPreserveIndependentCreditPools() {
-        buy(other,"eksper_analysis_5","before-joining");
-        company();
-        WorkspaceResolverTest.request("PERSONAL");
-        var personal = inTx(() -> service.overview(other));
-        assertEquals(5, personal.personal().balances().get("ANALYSIS").available());
-        assertNull(personal.company());
-        var own = reserve(other,"own-analysis");
-        run(() -> service.complete(other,own.token()));
-
-        WorkspaceResolverTest.request("BUSINESS");
-        var shared = inTx(() -> service.overview(other));
-        assertNull(shared.personal());
-        assertEquals(100,shared.company().balances().get("ANALYSIS").available());
-        var company = inTx(() -> service.reserve(other,true,"ANALYSIS","company-analysis","hash"));
-        run(() -> service.complete(other,company.token()));
-        assertEquals(99,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
-
-        WorkspaceResolverTest.request("PERSONAL");
-        assertEquals(4,balance(other,"ANALYSIS"));
-        assertThrows(com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException.class,
-                () -> run(() -> service.preparePurchase(other,"eksper_analysis_5_business")));
-        run(() -> service.preparePurchase(other,"eksper_analysis_1"));
-        // Owner's personal account also remains independent of the Business plan.
-        assertTrue(inTx(() -> service.account(user,false).canPurchase()));
-    }
-
-    @Test void switchingDuringAReservationCannotChargeTheOtherAccountButCanRefundOriginal() {
-        buy(other,"eksper_analysis_5","personal"); company();
-        WorkspaceResolverTest.request("BUSINESS");
-        var reservation = inTx(() -> service.reserve(other,true,"ASSISTANT","question","hash"));
-        WorkspaceResolverTest.request("PERSONAL");
-        assertThrows(com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException.class,
-                () -> run(() -> service.complete(other,reservation.token())));
-        run(() -> service.release(other,reservation.token()));
-        assertEquals(5,balance(other,"ANALYSIS"));
-        assertEquals(200,inTx(() -> service.account(other,true).balances().get("ASSISTANT").available()));
-    }
-
-    @Test void removedMemberCannotCompleteOrReplayCompanyWorkButReservationIsRefundable() {
-        company();
-        WorkspaceResolverTest.request("BUSINESS");
-        var reservation = inTx(() -> service.reserve(other,true,"ANALYSIS","before-removal","hash"));
-        jdbc.update("DELETE FROM business_members WHERE user_id=?",other.getId());
-        assertThrows(com.gorkem.vehicle_inspector.exception.WorkspaceAccessDeniedException.class,
-                () -> run(() -> service.complete(other,reservation.token())));
-        run(() -> service.release(other,reservation.token()));
-        assertEquals(100,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        WorkspaceResolverTest.request("PERSONAL");
-        assertEquals(0,balance(other,"ANALYSIS"));
-    }
-
-    @Test void webhookUsesPurchaseIntentAccountAfterClientChangesWorkspace() {
-        company();
-        WorkspaceResolverTest.request("BUSINESS");
-        run(() -> service.preparePurchase(user,"eksper_analysis_5_business"));
-        WorkspaceResolverTest.request("PERSONAL");
-        run(() -> service.purchase(user,"eksper_analysis_5_business","paid-company",now(),false));
-        assertEquals(0,balance(user,"ANALYSIS"));
-        assertEquals(105,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        run(() -> service.purchase(user,"eksper_analysis_5_business","paid-company",now(),true));
-        assertEquals(100,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        assertEquals(0,balance(user,"ANALYSIS"));
-    }
-    @Test void companyRenewalAndOwnerOnlyPurchases() {
-        company();assertEquals(100,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
-        assertThrows(IllegalStateException.class,() -> run(() -> service.preparePurchase(other,"eksper_analysis_5_business")));
-        run(() -> service.preparePurchase(user,"eksper_analysis_5_business"));buy(user,"eksper_analysis_5_business","company-purchase");
-        var r=inTx(() -> service.reserve(other,true,"ANALYSIS","company-use","same"));run(() -> service.complete(other,r.token()));
-        assertEquals(104,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        assertEquals(0,balance(user,"ANALYSIS"));
-        jdbc.update("UPDATE users SET subscription_started_at=?,subscription_expires_at=? WHERE id=?",now(),now().plusMonths(1),user.getId());
-        jdbc.update("UPDATE billing_subscriptions SET store_transaction_id='company-period-2',period_purchased_at=? WHERE user_id=?",java.sql.Timestamp.from(clock.instant),user.getId());
-        assertEquals(105,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
-        assertEquals(105,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
-    }
-    @Test void lastCompanyCreditCannotBeSpentTwice() throws Exception {
-        company();run(() -> service.account(user,true));
-        jdbc.update("UPDATE credit_wallets SET periodic=1 WHERE account_id='business:77' AND resource='ANALYSIS'");
-        jdbc.update("UPDATE credit_subscription_periods SET remaining=1 WHERE resource='ANALYSIS'");
-        var pool=Executors.newFixedThreadPool(2);var gate=new CountDownLatch(1);
-        try {
-            List<Future<Boolean>> results=new ArrayList<>();
-            for (User actor:List.of(user,other)) results.add(pool.submit(() -> {
-                gate.await();try {var r=inTx(() -> service.reserve(actor,true,"ANALYSIS","last:"+actor.getId(),"same"));run(() -> service.complete(actor,r.token()));return true;} catch(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException e){return false;}
-            }));
-            gate.countDown();int successes=0;for(var result:results) if(result.get(10,TimeUnit.SECONDS))successes++;
-            assertEquals(1,successes);assertEquals(0,inTx(() -> service.account(user,true).balances().get("ANALYSIS").available()));
-        } finally {pool.shutdownNow();}
-    }
     @Test void slotsArePermanentAndCheckedInsideCreationTransaction() {
-        buy(user,"eksper_slot_1","slot");assertEquals(2,inTx(() -> service.account(user,false).totalSlots()));
-        for(int i=0;i<2;i++){final int index=i;run(() -> {service.validateSlots(user,false);jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (?,?,'Test','Car',2024,0,FALSE,FALSE)",user.getId(),"TEST"+index);});}
-        assertThrows(IllegalStateException.class,() -> run(() -> service.validateSlots(user,false)));
-        jdbc.update("UPDATE vehicles SET archived=TRUE WHERE plate='TEST0'");run(() -> service.validateSlots(user,false));
+        buy(user,"eksper_slot_1","slot");assertEquals(2,inTx(() -> service.account(user).totalSlots()));
+        for(int i=0;i<2;i++){final int index=i;run(() -> {service.validateSlots(user);jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (?,?,'Test','Car',2024,0,FALSE,FALSE)",user.getId(),"TEST"+index);});}
+        assertThrows(IllegalStateException.class,() -> run(() -> service.validateSlots(user)));
+        jdbc.update("UPDATE vehicles SET archived=TRUE WHERE plate='TEST0'");run(() -> service.validateSlots(user));
     }
     @AfterAll void cleanup() {if(jdbc!=null)jdbc.execute("DROP SCHEMA credit_wallet_test CASCADE");}
 
@@ -453,31 +219,22 @@ class CreditWalletPersistenceTest {
         try {
             List<Future<Boolean>> results=new ArrayList<>();
             for(int i=0;i<2;i++) {final int index=i;results.add(pool.submit(() -> {
-                gate.await();try {run(() -> {service.validateSlots(user,false);
+                gate.await();try {run(() -> {service.validateSlots(user);
                     jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (?,?,'Test','Car',2024,0,FALSE,FALSE)",user.getId(),"RACE"+index);
                 });return true;}catch(IllegalStateException full){return false;}
             }));}
             gate.countDown();int successes=0;for(var result:results) if(result.get(10,TimeUnit.SECONDS))successes++;
-            assertEquals(1,successes);assertEquals(1,inTx(() -> service.account(user,false).usedSlots()));
+            assertEquals(1,successes);assertEquals(1,inTx(() -> service.account(user).usedSlots()));
         } finally {pool.shutdownNow();}
     }
 
     @Test void deletedUserErasesCachedAnswerButPreservesPurchaseAndWelcomeTombstones() {
         buy(user,"eksper_assistant_1","saved");
-        var r=inTx(() -> service.reserve(user,false,"ASSISTANT","question","hash"));
+        var r=inTx(() -> service.reserve(user,"ASSISTANT","question","hash"));
         run(() -> service.completeWithResponse(user,r.token(),"private answer"));
         jdbc.update("DELETE FROM users WHERE id=?",user.getId());
         assertNull(jdbc.queryForObject("SELECT response_json FROM credit_reservations WHERE token=?",String.class,r.token()));
         buy(other,"eksper_assistant_1","saved");assertEquals(0,balance(other,"ASSISTANT"));
-    }
-
-    @Test void companyExpiryPreservesPersonalCreditsAndCannotSpendCompanyFunds() {
-        company();buy(other,"eksper_analysis_5","personal");run(() -> service.account(other,true));
-        jdbc.update("UPDATE users SET subscription_expires_at=? WHERE id=?",now().minusSeconds(1),user.getId());
-        assertThrows(WorkspaceAccessDeniedException.class,() -> inTx(() -> service.reserve(other,true,"ANALYSIS","expired","hash")));
-        assertThrows(WorkspaceAccessDeniedException.class,() -> inTx(() -> service.account(user,true)));
-        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM business_members WHERE business_account_id=77",Integer.class));
-        assertEquals(5,balance(other,"ANALYSIS"));
     }
 
     @Test void unattributedRestoreCannotGrantOrBlockOtherPurchases() {
@@ -501,7 +258,7 @@ class CreditWalletPersistenceTest {
         run(() -> service.purchase(null,"eksper_analysis_5","same-id",now(),true,true));
         run(() -> service.purchase(null,"eksper_analysis_5","same-id",now(),true,true));
         assertEquals(0,balance(user,"ANALYSIS"));
-        assertEquals(1,inTx(() -> service.account(user,false).balances().get("ANALYSIS").debt()));
+        assertEquals(1,inTx(() -> service.account(user).balances().get("ANALYSIS").debt()));
         assertEquals(5,balance(other,"ANALYSIS"));
         assertFalse(service.purchaseConfirmed(user,"same-id"));
         assertTrue(service.purchaseConfirmed(other,"same-id"));
@@ -509,14 +266,12 @@ class CreditWalletPersistenceTest {
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE event_key='refund:SANDBOX:same-id'",Integer.class));
     }
 
-    @Test void sandboxAuthorizationCannotBeBypassedAtWalletAndCannotFundCompany() {
-        company();
+    @Test void sandboxAuthorizationCannotBeBypassedAtWalletOrFundRetiredProducts() {
         run(() -> service.preparePurchase(other,"eksper_analysis_5"));
         run(() -> service.purchase(other,"eksper_analysis_5","unauthorized",now(),false,true));
-        run(() -> service.preparePurchase(user,"eksper_analysis_5_business"));
+        assertThrows(IllegalArgumentException.class, () -> run(() -> service.preparePurchase(user,"eksper_analysis_5_business")));
         run(() -> service.purchase(user,"eksper_analysis_5_business","shared",now(),false,true));
         assertEquals(0,balance(other,"ANALYSIS"));
-        assertEquals(100,inTx(() -> service.account(other,true).balances().get("ANALYSIS").available()));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM credit_purchases",Integer.class));
     }
 

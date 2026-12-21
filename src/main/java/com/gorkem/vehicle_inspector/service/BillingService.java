@@ -17,6 +17,7 @@ import com.gorkem.vehicle_inspector.repository.BillingSubscriptionRepository;
 import com.gorkem.vehicle_inspector.repository.BillingWebhookEventRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.billing.BillingProduct;
+import com.gorkem.vehicle_inspector.service.billing.CreditCatalog;
 import com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy;
 import com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier;
 import org.springframework.stereotype.Service;
@@ -42,9 +43,6 @@ public class BillingService {
 
     @Autowired
     private BillingSandboxPolicy sandboxPolicy = new BillingSandboxPolicy("");
-
-    @Autowired
-    private com.gorkem.vehicle_inspector.service.billing.BusinessBillingPolicy businessBilling;
 
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate billingJdbc;
@@ -127,7 +125,7 @@ public class BillingService {
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NEVER)
     public BillingOverviewResponse sync(String email) {
         requireOutsideTransaction();
-        String normalized=email.trim().toLowerCase(java.util.Locale.ROOT);
+        String normalized=UserLookup.normalizeEmail(email);
         var result=reconcileResult(normalized,false);
         return transaction(() -> buildOverview(userRepository.findByIdForUpdate(result.userId())
                 .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı.")),result.status()));
@@ -173,8 +171,13 @@ public class BillingService {
         if (webhookEventRepository.existsByProviderEventIdAndEnvironmentIn(eventId, List.of(environment, "LEGACY"))) return List.of();
 
         String creditProduct = textOrNull(event.path("product_id"));
-        boolean consumable = com.gorkem.vehicle_inspector.service.billing.CreditCatalog.find(creditProduct) != null
-                || (creditProduct != null && Set.of("analysis_1", "analysis_3", "analysis_10").contains(creditProduct));
+        boolean consumable = CreditCatalog.isConsumable(creditProduct);
+        if (creditProduct != null && !consumable && BillingProduct.fromProductId(creditProduct).isEmpty()) {
+            // Keep a replay-safe receipt for operator review. Never resolve aliases or grant on unsupported products.
+            webhookEventRepository.save(new BillingWebhookEvent(eventId,eventType,appUserId,LocalDateTime.now(clock),environment));
+            LOG.warn("Unsupported billing product ignored. Review provider event {}", eventId);
+            return List.of();
+        }
         if (billingJdbc!=null && !sandbox && Set.of("INITIAL_PURCHASE","RENEWAL").contains(eventType)
                 && creditProduct!=null && BillingProduct.fromProductId(creditProduct).isPresent()) {
             String transaction=textOrNull(event.path("transaction_id")),original=textOrNull(event.path("original_transaction_id"));
@@ -224,8 +227,7 @@ public class BillingService {
             // the canonical customer's current receipt is reverified via the secret API.
             User buyer = userRepository.findByBillingCustomerIdForUpdate(appUserId).orElse(null);
             if (buyer == null) return List.of();
-            if (!sandboxPolicy.allows(buyer)
-                    && (businessBilling == null || !businessBilling.sandboxSubscription(buyer))) return List.of();
+            if (!sandboxPolicy.allows(buyer)) return List.of();
             reconciliation.signal(buyer.getId(),eventInstant(event),false);
             webhookEventRepository.save(new BillingWebhookEvent(eventId, eventType, appUserId, LocalDateTime.now(clock), environment));
             return List.of(buyer.getEmail());
@@ -341,15 +343,12 @@ public class BillingService {
 
     private String persistCustomer(User user,RevenueCatCustomer customer,Instant syncStartedAt,
             java.util.Map<String,Boolean> verifiedStates,java.util.Map<String,RevenueCatPurchase> targets,boolean reconciliationPending) {
-        String billingCustomerId=user.ensureBillingCustomerId();
+        user.ensureBillingCustomerId();
         Instant now = clock.instant();
 
-        boolean sandboxAllowed = businessBilling != null && businessBilling.allowsSandboxSubscription(user)
-                && billingCustomerId.equals(customer.originalAppUserId());
         Optional<SelectedSubscription> selected = customer.subscriptions()
                 .stream()
-                .filter(subscription -> !subscription.sandbox() || (sandboxAllowed
-                        && BillingProduct.fromProductId(subscription.productId()).orElse(null) == BillingProduct.BUSINESS))
+                .filter(subscription -> !subscription.sandbox())
                 .map(subscription -> BillingProduct
                         .fromProductId(subscription.productId())
                         .map(product -> new SelectedSubscription(
@@ -358,9 +357,7 @@ public class BillingService {
                         )))
                 .flatMap(Optional::stream)
                 .filter(item -> isActive(item.subscription(), now))
-                // Any active real subscription wins over a test receipt, including legacy personal plans.
-                .max(Comparator.<SelectedSubscription, Boolean>comparing(item -> !item.subscription().sandbox())
-                        .thenComparingInt(item -> item.product().getPlan().ordinal())
+                .max(Comparator.comparingInt((SelectedSubscription item) -> item.product().getPlan().ordinal())
                         .thenComparing(item -> item.subscription().accessEndsAt()));
 
         BillingSubscription billingSubscription = subscriptionRepository
@@ -391,7 +388,9 @@ public class BillingService {
             // A concurrent refund on an aliased customer's original wallet must not invert this order.
             var purchases=new java.util.LinkedHashMap<String,RevenueCatPurchase>();
             for(var p:targets.values()) if(verifiedStates.containsKey(purchaseKey(p))) purchases.put(purchaseKey(p),p);
-            for(var p:customer.purchases()) purchases.put((p.sandbox()?"SANDBOX:":"PRODUCTION:")+p.transactionId(),p);
+            for (var p : customer.purchases()) {
+                if (CreditCatalog.isConsumable(p.productId())) purchases.put(purchaseKey(p), p);
+            }
             creditWallets.lockPurchases(purchases.values().stream().map(RevenueCatPurchase::transactionId).toList());
             if (selected.isPresent()) creditWallets.refreshSubscription(user);
             for (RevenueCatPurchase purchase : purchases.values()) {
@@ -420,7 +419,6 @@ public class BillingService {
         boolean sandboxRejected = customer.subscriptions().stream()
                 .anyMatch(subscription -> subscription.sandbox()
                         && isActive(subscription, now)
-                        && !(sandboxAllowed && BillingProduct.fromProductId(subscription.productId()).orElse(null) == BillingProduct.BUSINESS)
                         && BillingProduct.fromProductId(subscription.productId())
                             .map(product -> selected.isEmpty()
                                     || product.getPlan().ordinal() > selected.get().product().getPlan().ordinal())
@@ -572,8 +570,9 @@ public class BillingService {
                 List.of("1 aktif araç", "Uygun cihaz ve hesaplara bir kez 1 analiz + 2 asistan kredisi")
         ));
 
+        // The wallet catalog sells consumables. Continue verifying existing PLUS/PRO subscriptions.
+        if (creditWallets != null) return List.copyOf(plans);
         for (BillingProduct product : BillingProduct.values()) {
-            if (creditWallets != null && product.getPlan() != SubscriptionPlan.BUSINESS) continue;
             plans.add(new BillingPlanResponse(
                     product.getPlan(),
                     product.getTitle(),
@@ -676,7 +675,7 @@ public class BillingService {
     }
 
     private User requireUser(String email) {
-        return userRepository.findByEmail(email.trim().toLowerCase())
+        return userRepository.findByEmail(UserLookup.normalizeEmail(email))
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Kullanıcı bulunamadı."
                 ));

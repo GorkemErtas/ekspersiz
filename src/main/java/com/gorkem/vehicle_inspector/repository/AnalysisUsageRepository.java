@@ -14,11 +14,5 @@ public interface AnalysisUsageRepository
             LocalDateTime end
     );
 
-    long countByBusinessAccount_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-            Long businessAccountId,
-            LocalDateTime start,
-            LocalDateTime end
-    );
-
     void deleteAllByUserId(Long userId);
 }

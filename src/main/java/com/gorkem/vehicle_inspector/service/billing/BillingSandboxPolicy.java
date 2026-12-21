@@ -34,12 +34,11 @@ public class BillingSandboxPolicy {
 
     public boolean allowsPurchase(User user, String productId) {
         var product = CreditCatalog.find(productId);
-        // Company consumables stay production-only. Test subscriptions use BusinessBillingPolicy.
-        return allows(user) && product != null && !product.business();
+        return allows(user) && product != null;
     }
 
     /** Lifetime delivery budget per canonical tester; refunds and renewals never reset it. */
-    public long personalCreditLimit(String resource) {
+    public long creditLimit(String resource) {
         return switch (resource) {
             case "ANALYSIS" -> 100;
             case "ASSISTANT" -> 200;
