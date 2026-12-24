@@ -59,40 +59,33 @@ class AiAssistantServiceConcurrencyIT {
 
     @Autowired AiAssistantEntitlementService service;
     @Autowired UserRepository users;
-    @Autowired BusinessAccountRepository businesses;
     @Autowired AiAssistantQuotaReservationRepository reservations;
-    @MockitoBean BusinessContextService businessContext;
+    @Autowired AiAssistantAccessRepository access;
+    @MockitoBean UserLookup userLookup;
     @MockitoBean SubscriptionService subscriptions;
     // reserveQuestion exercises the retained quota path; the wallet bean is
     // required by the current service and has separate real-SQL tests.
     @MockitoBean CreditWalletService creditWallets;
 
     @Test
-    void realServiceAllowsOnlyTenReservationsAcrossTwentyWorkers() throws Exception {
-        BusinessAccount company = businesses.saveAndFlush(new BusinessAccount("Concurrent Ltd"));
-        Map<String, User> workers = new HashMap<>();
-        for (int i = 0; i < 20; i++) {
-            String email = "concurrent-" + i + "@example.com";
-            workers.put(email, users.saveAndFlush(new User("Worker " + i, email, "password")));
-        }
-        when(businessContext.requireUser(any(String.class)))
-                .thenAnswer(call -> workers.get(call.getArgument(0, String.class)));
-        when(businessContext.isBusinessWorkspace(any(User.class))).thenReturn(true);
-        when(businessContext.requireBusinessAccount(any(User.class))).thenReturn(company);
-        when(subscriptions.getEffectivePlan(any(User.class))).thenReturn(SubscriptionPlan.BUSINESS);
+    void realServiceAllowsOnlyFiveProReservationsAcrossTwentyWorkers() throws Exception {
+        User user = users.saveAndFlush(new User("Worker", "worker@example.com", "password"));
+        access.saveAndFlush(new AiAssistantAccess(user, java.time.LocalDateTime.now()));
+        when(userLookup.requireUser(user.getEmail())).thenReturn(user);
+        when(subscriptions.getEffectivePlan(any(User.class))).thenReturn(SubscriptionPlan.PRO);
 
         ExecutorService pool = Executors.newFixedThreadPool(20);
         CountDownLatch ready = new CountDownLatch(20);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Boolean>> futures = new ArrayList<>();
         try {
-            for (String email : workers.keySet()) {
+            for (int i = 0; i < 20; i++) {
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     if (!start.await(20, TimeUnit.SECONDS))
                         throw new IllegalStateException("Concurrent workers did not start");
                     try {
-                        service.reserveQuestion(email);
+                        service.reserveQuestion(user.getEmail());
                         return true;
                     } catch (IllegalStateException quotaReached) {
                         if (!quotaReached.getMessage().contains("kota")) throw quotaReached;
@@ -105,11 +98,11 @@ class AiAssistantServiceConcurrencyIT {
             int accepted = 0;
             for (Future<Boolean> future : futures)
                 if (future.get(90, TimeUnit.SECONDS)) accepted++;
-            assertEquals(10, accepted, "Business daily quota must be shared transactionally");
-            long active = reservations.countBusinessActive(
-                    company.getId(), java.time.LocalDate.now(ZoneId.of("Europe/Istanbul")),
+            assertEquals(5, accepted);
+            long active = reservations.countActive(
+                    user.getId(), java.time.LocalDate.now(ZoneId.of("Europe/Istanbul")),
                     java.time.LocalDateTime.now(ZoneId.of("Europe/Istanbul")));
-            assertEquals(10, active);
+            assertEquals(5, active);
         } finally {
             start.countDown();
             pool.shutdownNow();

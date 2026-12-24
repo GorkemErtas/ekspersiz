@@ -30,7 +30,7 @@ public class AiAssistantGenerationService {
             Kısalık uğruna kritik güvenlik uyarısını, belirsizliği veya gerekli kaynak atfını çıkarma.
             Güvenlikte kesin teşhis koyma; gerektiğinde güvenli kontrol veya profesyonel destek öner.
             Kaynak sınırları:
-            PUBLIC_WEB: Google Search'ü gerektiğinde kullan; özellikle marka/model/yıl teknik
+            PUBLIC_WEB: Google Search ile doğrula; özellikle marka/model/yıl teknik
             değerlerini güvenilir, tercihen üretici/resmi kaynakla doğrula. Doğrulanmayan değeri uydurma.
             APP_KNOWLEDGE: EksperSiz ürün bilgisi için yalnız RAG_CONTEXT; web kullanma.
             USER_DATA: yalnız TOOL_CONTEXT içindeki yetkili veriyi kullan; web'de kullanıcı verisi arama.
@@ -82,6 +82,11 @@ public class AiAssistantGenerationService {
             // The caller's existing reservation finally-block releases the credit.
             throw new IllegalStateException("AI Asistan tam bir yanıt oluşturamadı. Lütfen tekrar deneyin.");
         }
+        if ("PUBLIC_WEB".equals(plan.knowledgeSource()) && response.candidates().orElseThrow().getFirst()
+                .groundingMetadata().flatMap(metadata -> metadata.groundingChunks())
+                .orElse(List.of()).isEmpty()) {
+            throw new IllegalStateException("Web kaynakları doğrulanamadı. Lütfen tekrar deneyin.");
+        }
         return response.text().trim();
     }
 
@@ -101,12 +106,24 @@ public class AiAssistantGenerationService {
         return config.build();
     }
 
+    // Reject obvious identifiers even if the classifier includes one in a public question.
+    private static final java.util.regex.Pattern PRIVATE_IDENTIFIER = java.util.regex.Pattern.compile(
+            "(?iu)@|https?://|[\\r\\n]|\\b[0-9]{2}[ -]*[a-z]{1,3}[ -]*[0-9]{2,4}\\b"
+                    + "|\\b[a-hj-npr-z0-9]{17}\\b|(?:\\d[ ()+-]*){9}|\\b[0-9a-f]{8}-[0-9a-f]{4}-");
+
     private String buildPrompt(String question, AiAssistantPlanResponse plan, String toolContext,
                                List<AiAssistantChatRequest.HistoryMessage> history,
                                Map<String, Object> vehicleContext) {
         var prompt = new StringBuilder("INTENT: ").append(plan.intent())
                 .append("\nKNOWLEDGE_SOURCE: ").append(plan.knowledgeSource()).append('\n');
-        if (vehicleContext != null && !vehicleContext.isEmpty()) {
+        if ("PUBLIC_WEB".equals(plan.knowledgeSource())) {
+            // No raw question, chat history, selected record or tool result enters a search-enabled request.
+            String query = plan.publicQuery();
+            if (query == null || query.isBlank() || query.length() > 2000 || PRIVATE_IDENTIFIER.matcher(query).find())
+                throw new IllegalStateException("Genel araç sorusunu kişisel bilgiler olmadan yeniden sorun.");
+            return prompt.append("SORU: ").append(query).toString();
+        }
+        if ("USER_DATA".equals(plan.knowledgeSource()) && vehicleContext != null && !vehicleContext.isEmpty()) {
             prompt.append("SELECTED_VEHICLE: ").append(vehicleContext.get("brand"))
                     .append(' ').append(vehicleContext.get("model"))
                     .append(", ").append(vehicleContext.get("modelYear")).append('\n');

@@ -15,28 +15,25 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class AiAssistantChatServiceTest {
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void creditModeReservesBeforePlannerReleasesFailuresAndReplaysCompletedResponse(boolean company) throws Exception {
+    @Test
+    void creditModeReservesBeforePlannerReleasesFailuresAndReplaysCompletedResponse() throws Exception {
         var client=mock(AiAssistantClient.class);
         var entitlement=mock(AiAssistantEntitlementService.class);
         var generation=mock(AiAssistantGenerationService.class);
-        var service=new AiAssistantChatService(client,entitlement,mock(AiAssistantToolContextService.class),generation);
         var credits=mock(CreditWalletService.class);
-        var context=mock(BusinessContextService.class);
+        var context=mock(UserLookup.class);
         var user=new com.gorkem.vehicle_inspector.entity.User("Test","user@example.com","unused");
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"credits",credits);
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"businessContext",context);
+        var service = new AiAssistantChatService(client, entitlement, mock(AiAssistantToolContextService.class),
+                generation, credits, context);
         when(context.requireUser(user.getEmail())).thenReturn(user);
-        when(context.isBusinessWorkspace(user)).thenReturn(company);
         var request=new AiAssistantChatRequest("Lastik basıncı?",null,List.of(),UUID.randomUUID());
-        when(credits.reserve(eq(user),eq(company),eq("ASSISTANT"),anyString(),anyString()))
+        when(credits.reserve(eq(user),eq("ASSISTANT"),anyString(),anyString()))
                 .thenThrow(new com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException("No credits"));
         assertThrows(com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException.class,() -> service.chat(request,user.getEmail()));
         verifyNoInteractions(client,generation);
         var token=UUID.randomUUID();
         doReturn(new CreditWalletService.Reservation(token,false)).when(credits)
-                .reserve(eq(user),eq(company),eq("ASSISTANT"),anyString(),anyString());
+                .reserve(eq(user),eq("ASSISTANT"),anyString(),anyString());
         when(entitlement.status(user.getEmail())).thenReturn(status(1));
         when(client.plan(anyString(),anyList(),isNull())).thenThrow(new IllegalStateException("provider unavailable"));
         assertThrows(IllegalStateException.class,() -> service.chat(request,user.getEmail()));
@@ -48,7 +45,7 @@ class AiAssistantChatServiceTest {
         assertTrue(result.quotaConsumed());
         var json=org.mockito.ArgumentCaptor.forClass(String.class);
         verify(credits).completeWithResponse(eq(user),eq(token),json.capture());
-        when(credits.reserve(eq(user),eq(company),eq("ASSISTANT"),anyString(),anyString()))
+        when(credits.reserve(eq(user),eq("ASSISTANT"),anyString(),anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token,true));
         when(credits.response(user,token)).thenReturn(json.getValue());
         clearInvocations(client,generation);
@@ -56,24 +53,60 @@ class AiAssistantChatServiceTest {
         verifyNoInteractions(client,generation);
     }
 
+    private final CreditWalletService wallet = mock(CreditWalletService.class);
+    private final UUID held = UUID.randomUUID();
+
+    private AiAssistantChatService chat(AiAssistantClient client, AiAssistantEntitlementService entitlement,
+            AiAssistantToolContextService tools, AiAssistantGenerationService generation) {
+        var lookup = mock(UserLookup.class);
+        var user = new com.gorkem.vehicle_inspector.entity.User("Test", "user@example.com", "unused");
+        when(lookup.requireUser(anyString())).thenReturn(user);
+        when(wallet.reserve(eq(user), eq("ASSISTANT"), anyString(), anyString()))
+                .thenReturn(new CreditWalletService.Reservation(held, false));
+        when(entitlement.status(anyString())).thenReturn(status(2));
+        return new AiAssistantChatService(client, entitlement, tools, generation, wallet, lookup);
+    }
+
     @Test
-    void monthlyFreeQuotaExceededStopsBeforeAnyAiCall() {
+    void lockedAccountStopsBeforeAnyAiCallAndReleasesHold() {
         var client = mock(AiAssistantClient.class);
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(
-                client, entitlement, tools, generation);
-        doThrow(new com.gorkem.vehicle_inspector.exception.FreeAssistantQuotaExceededException(
-                "Bu ayki ücretsiz sorular tükendi. Abonelik planlarını inceleyin."))
-                .when(entitlement).assertCanAsk("free@example.com");
-
-        assertThrows(
-                com.gorkem.vehicle_inspector.exception.FreeAssistantQuotaExceededException.class,
-                () -> service.chat(new AiAssistantChatRequest(
-                        "Aracımda çizik var mı?", null, List.of()), "free@example.com")
-        );
+        var service = chat(client, entitlement, tools, generation);
+        when(entitlement.status("free@example.com")).thenReturn(new AiAssistantEntitlementResponse(
+                com.gorkem.vehicle_inspector.entity.AiAssistantAccessStatus.LOCKED,
+                false, 0, 0, 0, 0, null, null, null, "CREDITS"));
+        assertThrows(IllegalStateException.class, () -> service.chat(new AiAssistantChatRequest(
+                "Aracımda çizik var mı?", null, List.of()), "free@example.com"));
         verifyNoInteractions(client, tools, generation);
+        verify(wallet).release(any(), eq(held));
+    }
+
+    @Test
+    void anAllowedToolWithTheWrongIntentCannotAccessUserData() {
+        var client = mock(AiAssistantClient.class);
+        var tools = mock(AiAssistantToolContextService.class);
+        var generation = mock(AiAssistantGenerationService.class);
+        var service = chat(client, mock(AiAssistantEntitlementService.class), tools, generation);
+        when(client.plan(anyString(), anyList(), isNull())).thenReturn(plan(true, false, "getMyVehicles", List.of()));
+        assertThrows(IllegalStateException.class, () -> service.chat(
+                new AiAssistantChatRequest("Hasar geçmişim?", null, List.of()), "user@example.com"));
+        verifyNoInteractions(tools, generation);
+        verify(wallet).release(any(), eq(held));
+    }
+
+    @Test
+    void privateToolRequiresSelectedVehicleAndNeverFallsBackToSearch() {
+        var client = mock(AiAssistantClient.class);
+        var tools = mock(AiAssistantToolContextService.class);
+        var generation = mock(AiAssistantGenerationService.class);
+        var service = chat(client, mock(AiAssistantEntitlementService.class), tools, generation);
+        when(client.plan(anyString(), anyList(), isNull())).thenReturn(plan(true, false, "getDamageHistory", List.of()));
+        assertFalse(service.chat(new AiAssistantChatRequest("Hasar geçmişim?", null, List.of()),
+                "user@example.com").quotaConsumed());
+        verifyNoInteractions(tools, generation);
+        verify(wallet).release(any(), eq(held));
     }
 
     @Test
@@ -82,7 +115,7 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
+        var service = chat(client, entitlement, tools, generation);
 
         when(client.plan(eq("Bana şiir yaz"), anyList(), isNull())).thenReturn(plan(false, false, null, List.of()));
         when(entitlement.status("user@example.com")).thenReturn(status(3));
@@ -94,7 +127,8 @@ class AiAssistantChatServiceTest {
         assertFalse(response.quotaConsumed());
         assertEquals(3, response.remainingToday());
         verify(entitlement).recordOutOfScope("user@example.com");
-        verify(entitlement, never()).reserveQuestion(anyString());
+        verify(wallet).release(any(), eq(held));
+        verify(wallet, never()).completeWithResponse(any(), any(), any());
         verifyNoInteractions(generation);
     }
 
@@ -104,7 +138,7 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
+        var service = chat(client, entitlement, tools, generation);
 
         when(client.plan(eq("Lastik basıncı?"), anyList(), isNull())).thenReturn(plan(true, true, null, List.of()));
         when(entitlement.status("user@example.com")).thenReturn(status(3));
@@ -114,7 +148,8 @@ class AiAssistantChatServiceTest {
                 "user@example.com");
 
         assertFalse(response.quotaConsumed());
-        verify(entitlement, never()).reserveQuestion(anyString());
+        verify(wallet).release(any(), eq(held));
+        verify(wallet, never()).completeWithResponse(any(), any(), any());
         verifyNoInteractions(generation);
     }
 
@@ -125,13 +160,13 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
+        var service = chat(client, entitlement, tools, generation);
 
         var plan = new AiAssistantPlanResponse(
-                "VEHICLE_SPEC", true, true, "APP_KNOWLEDGE", null, "missing vehicle year",
+                "VEHICLE_SPEC", true, false, "PUBLIC_WEB", null, "missing vehicle year",
                 0.95, 0.90, 0.0, true, true,
                 "Bunu doğru yanıtlayabilmem için model yılı bilgisini paylaşır mısınız?",
-                List.of());
+                List.of(), null);
         when(client.plan(eq("Corolla kaç airbag?"), anyList(), isNull())).thenReturn(plan);
         when(entitlement.status("user@example.com")).thenReturn(status(3));
 
@@ -141,7 +176,8 @@ class AiAssistantChatServiceTest {
 
         assertFalse(response.quotaConsumed());
         assertTrue(response.answer().contains("model yılı"));
-        verify(entitlement, never()).reserveQuestion(anyString());
+        verify(wallet).release(any(), eq(held));
+        verify(wallet, never()).completeWithResponse(any(), any(), any());
         verify(entitlement, never()).recordOutOfScope(anyString());
         verifyNoInteractions(generation);
     }
@@ -152,31 +188,28 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
+        var service = chat(client, entitlement, tools, generation);
         var context = List.of(new AiAssistantPlanResponse.AiAssistantRetrievedContext(
-                "Lastik Bakımı", "MAINTENANCE", "İçerik", 0.91,
+                "Kredi Paketleri", "APP_HELP", "İçerik", 0.91,
                 "EksperSiz Bilgi Bankası", null));
         var history = List.of(new AiAssistantChatRequest.HistoryMessage(
-                "user", "Kışın basınç düşer mi?"));
+                "user", "Analiz kredisi ne kadar süre geçerli?"));
 
-        when(client.plan(eq("Ne sıklıkla kontrol edeyim?"), anyList(), isNull()))
+        when(client.plan(eq("Nereden kontrol edeyim?"), anyList(), isNull()))
                 .thenReturn(plan(true, true, null, context));
-        when(entitlement.reserveQuestion("user@example.com")).thenReturn(UUID.fromString(
-                "11111111-1111-1111-1111-111111111111"));
-        when(generation.generate(eq("Ne sıklıkla kontrol edeyim?"), any(), isNull(), eq(history), isNull()))
-                .thenReturn("Ayda en az bir kez kontrol edin.");
+        when(generation.generate(eq("Nereden kontrol edeyim?"), any(), isNull(), eq(history), isNull()))
+                .thenReturn("Krediler ve Paketler ekranından kontrol edin.");
         when(entitlement.status("user@example.com")).thenReturn(status(2));
 
         var response = service.chat(
-                new AiAssistantChatRequest("Ne sıklıkla kontrol edeyim?", null, history),
+                new AiAssistantChatRequest("Nereden kontrol edeyim?", null, history),
                 "user@example.com");
 
         assertTrue(response.quotaConsumed());
         assertEquals(2, response.remainingToday());
         assertEquals(1, response.sources().size());
         assertEquals("EksperSiz Bilgi Bankası", response.sources().getFirst().name());
-        verify(entitlement).completeReservedQuestion(
-                eq("user@example.com"), any(UUID.class));
+        verify(wallet).completeWithResponse(any(), eq(held), anyString());
     }
 
 
@@ -186,7 +219,7 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
+        var service = chat(client, entitlement, tools, generation);
         var history = List.of(new AiAssistantChatRequest.HistoryMessage(
                 "user", "Mercedes aracım için"));
 
@@ -195,8 +228,6 @@ class AiAssistantChatServiceTest {
                         "Mercedes-Benz", "E Serisi", 2021, 50000, true));
         when(client.plan(eq("Lastik basınçları ne olmalı"), anyList(), anyMap()))
                 .thenReturn(plan(true, false, null, List.of()));
-        when(entitlement.reserveQuestion("user@example.com")).thenReturn(UUID.fromString(
-                "33333333-3333-3333-3333-333333333333"));
         when(generation.generate(anyString(), any(), isNull(), eq(history), anyMap()))
                 .thenReturn("Yanıt");
         when(entitlement.status("user@example.com")).thenReturn(status(2));
@@ -217,12 +248,10 @@ class AiAssistantChatServiceTest {
         var entitlement = mock(AiAssistantEntitlementService.class);
         var tools = mock(AiAssistantToolContextService.class);
         var generation = mock(AiAssistantGenerationService.class);
-        var service = new AiAssistantChatService(client, entitlement, tools, generation);
-        var token = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        var service = chat(client, entitlement, tools, generation);
 
         when(client.plan(eq("Motor yağı ne zaman değişir?"), anyList(), isNull()))
                 .thenReturn(plan(true, false, null, List.of()));
-        when(entitlement.reserveQuestion("user@example.com")).thenReturn(token);
         when(generation.generate(anyString(), any(), isNull(), any(), any()))
                 .thenThrow(new RuntimeException("provider unavailable"));
 
@@ -230,18 +259,18 @@ class AiAssistantChatServiceTest {
                 new AiAssistantChatRequest("Motor yağı ne zaman değişir?", null, List.of()),
                 "user@example.com"));
 
-        verify(entitlement).releaseReservedQuestion("user@example.com", token);
-        verify(entitlement, never()).completeReservedQuestion(anyString(), any());
+        verify(wallet).release(any(), eq(held));
+        verify(wallet, never()).completeWithResponse(any(), any(), any());
     }
 
     private AiAssistantPlanResponse plan(boolean inScope, boolean useRag, String tool,
             List<AiAssistantPlanResponse.AiAssistantRetrievedContext> context) {
         return new AiAssistantPlanResponse(
-                "GENERAL", inScope, useRag, !inScope ? "NONE" :
+                useRag ? "APP_HELP" : tool == null ? "VEHICLE_GENERAL" : "DAMAGE_HISTORY", inScope, useRag, !inScope ? "NONE" :
     useRag ? "APP_KNOWLEDGE" :
     (tool == null ? "PUBLIC_WEB" : "USER_DATA"), tool, "test", 0.9, 0.9,
                 context.isEmpty() && useRag ? 0.2 : 0.9,
-                !useRag || !context.isEmpty(), false, null, context);
+                !useRag || !context.isEmpty(), false, null, context, null);
     }
 
     private AiAssistantEntitlementResponse status(int remaining) {

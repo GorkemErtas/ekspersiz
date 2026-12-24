@@ -9,44 +9,40 @@ import java.util.List;
 
 @Service
 public class AiAssistantToolService {
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final VehicleRepository vehicles;
     private final VehicleAccessService vehicleAccess;
     private final VehicleReminderRepository reminders;
     private final DamageInspectionRepository inspections;
 
-    public AiAssistantToolService(BusinessContextService businessContext, VehicleRepository vehicles,
+    public AiAssistantToolService(UserLookup userLookup, VehicleRepository vehicles,
             VehicleAccessService vehicleAccess, VehicleReminderRepository reminders, DamageInspectionRepository inspections) {
-        this.businessContext=businessContext; this.vehicles=vehicles; this.vehicleAccess=vehicleAccess; this.reminders=reminders; this.inspections=inspections;
+        this.userLookup=userLookup; this.vehicles=vehicles; this.vehicleAccess=vehicleAccess; this.reminders=reminders; this.inspections=inspections;
     }
 
     @Transactional(readOnly = true)
     public List<AiAssistantVehicleToolResponse> getMyVehicles(String email) {
-        User user=businessContext.requireUser(email);
-        List<Vehicle> result;
-        if (businessContext.findWorkspaceMembership(user).isPresent()) {
-            var business=businessContext.requireBusinessAccount(user);
-            result=vehicles.findAllByBusinessAccountIdAndArchivedFalseOrderByIdDesc(business.getId());
-        } else result=vehicles.findAllByUserIdAndArchivedFalseOrderByIdDesc(user.getId());
+        User user=userLookup.requireUser(email);
+        var result=vehicles.findAllByUserIdAndArchivedFalseOrderByIdDesc(user.getId());
         return result.stream().map(this::vehicleDto).toList();
     }
 
     @Transactional(readOnly = true)
     public AiAssistantVehicleToolResponse getVehicle(Long vehicleId, String email) {
-        User user=businessContext.requireUser(email);
+        User user=userLookup.requireUser(email);
         return vehicleDto(vehicleAccess.requireActiveVehicle(vehicleId, user));
     }
 
     @Transactional(readOnly = true)
     public List<AiAssistantReminderToolResponse> getUpcomingReminders(Long vehicleId, String email) {
-        User user=businessContext.requireUser(email); vehicleAccess.requireActiveVehicle(vehicleId, user);
+        User user=userLookup.requireUser(email); vehicleAccess.requireActiveVehicle(vehicleId, user);
         return reminders.findAllByVehicleIdAndCompletedAtIsNullOrderByDueDateAscIdAsc(vehicleId).stream().limit(10)
                 .map(r -> new AiAssistantReminderToolResponse(r.getId(), r.getReminderType().name(), r.getTitle(), r.getDueDate(), r.getDueMileage())).toList();
     }
 
     @Transactional(readOnly = true)
     public List<AiAssistantDamageToolResponse> getDamageHistory(Long vehicleId, String email) {
-        User user=businessContext.requireUser(email); vehicleAccess.requireActiveVehicle(vehicleId, user);
+        User user=userLookup.requireUser(email); vehicleAccess.requireActiveVehicle(vehicleId, user);
         return inspections.findAllByVehicleIdOrderByCreatedAtDesc(vehicleId).stream()
                 .filter(i -> i.getStatus() == InspectionStatus.COMPLETED).limit(10)
                 .map(i -> new AiAssistantDamageToolResponse(i.getId(), i.getDamageSeverity()==null?null:i.getDamageSeverity().name(),

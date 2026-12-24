@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 class AiAssistantToolServiceIdorTest {
-    private BusinessContextService businessContext;
+    private UserLookup userLookup;
     private VehicleAccessService vehicleAccess;
     private VehicleReminderRepository reminders;
     private DamageInspectionRepository inspections;
@@ -21,14 +21,14 @@ class AiAssistantToolServiceIdorTest {
 
     @BeforeEach
     void setUp() {
-        businessContext = mock(BusinessContextService.class);
+        userLookup = mock(UserLookup.class);
         vehicleAccess = mock(VehicleAccessService.class);
         reminders = mock(VehicleReminderRepository.class);
         inspections = mock(DamageInspectionRepository.class);
-        service = new AiAssistantToolService(businessContext, mock(VehicleRepository.class),
+        service = new AiAssistantToolService(userLookup, mock(VehicleRepository.class),
                 vehicleAccess, reminders, inspections);
         requester = mock(User.class);
-        when(businessContext.requireUser("requester@example.com")).thenReturn(requester);
+        when(userLookup.requireUser("requester@example.com")).thenReturn(requester);
         when(vehicleAccess.requireActiveVehicle(99L, requester))
                 .thenThrow(new ResourceNotFoundException("Araç bulunamadı."));
     }

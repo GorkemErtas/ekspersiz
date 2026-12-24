@@ -34,7 +34,7 @@ class AiAssistantQuotaReservationTest {
         AiAssistantAccessRepository accesses = mock(AiAssistantAccessRepository.class);
         AiAssistantDailyUsageRepository usages = mock(AiAssistantDailyUsageRepository.class);
         AiAssistantQuotaReservationRepository reservations = mock(AiAssistantQuotaReservationRepository.class);
-        BusinessContextService context = mock(BusinessContextService.class);
+        UserLookup context = mock(UserLookup.class);
         Clock afterMidnight = Clock.fixed(
                 START.plusMinutes(2).atZone(ZoneId.of("Europe/Istanbul")).toInstant(),
                 ZoneId.of("Europe/Istanbul"));
@@ -53,17 +53,6 @@ class AiAssistantQuotaReservationTest {
         verify(usages).findForUpdate(7L, START.toLocalDate());
         assertEquals(1, previousDay.getSuccessfulQuestions());
         assertFalse(reservation.isActive(START.plusMinutes(2)));
-    }
-
-    @Test
-    void reservationReferencesSharedBusinessAccount() {
-        User user = new User("Test User", "test@example.com", "password");
-        BusinessAccount business = new BusinessAccount("Example Ltd");
-        ReflectionTestUtils.setField(business, "id", 42L);
-        AiAssistantQuotaReservation reservation = new AiAssistantQuotaReservation(
-                UUID.randomUUID(), user, START.toLocalDate(), START, START.plusMinutes(5));
-        reservation.assignBusiness(business);
-        assertEquals(42L, reservation.getBusinessAccountId());
     }
 
     @Test

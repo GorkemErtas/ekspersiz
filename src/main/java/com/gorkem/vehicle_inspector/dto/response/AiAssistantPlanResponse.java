@@ -16,7 +16,8 @@ public record AiAssistantPlanResponse(
         @JsonProperty("evidence_sufficient") boolean evidenceSufficient,
         @JsonProperty("clarification_needed") boolean clarificationNeeded,
         @JsonProperty("clarification_message") String clarificationMessage,
-        List<AiAssistantRetrievedContext> context) {
+        List<AiAssistantRetrievedContext> context,
+        @JsonProperty("public_query") String publicQuery) {
 
     public record AiAssistantRetrievedContext(
             String title, String category, String content, double similarity,

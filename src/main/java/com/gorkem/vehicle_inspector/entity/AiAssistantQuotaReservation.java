@@ -12,7 +12,6 @@ public class AiAssistantQuotaReservation {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
-    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "business_account_id") private BusinessAccount businessAccount;
     @Column(name = "usage_date", nullable = false) private LocalDate usageDate;
     @Column(nullable = false) private String status;
     @Column(name = "quota_period", nullable = false, length = 16)
@@ -32,9 +31,6 @@ public class AiAssistantQuotaReservation {
 
     public void markFreeMonthly() { this.quotaPeriod = "FREE_MONTHLY"; }
     public boolean isFreeMonthly() { return "FREE_MONTHLY".equals(quotaPeriod); }
-
-    public void assignBusiness(BusinessAccount business) { this.businessAccount=business; }
-    public Long getBusinessAccountId() { return businessAccount == null ? null : businessAccount.getId(); }
 
     public void complete(LocalDateTime now) {
         if (!isActive(now)) throw new IllegalStateException("AI quota reservation is not active.");

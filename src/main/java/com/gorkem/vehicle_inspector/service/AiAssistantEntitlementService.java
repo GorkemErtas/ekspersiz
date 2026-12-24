@@ -16,7 +16,6 @@ import java.util.UUID;
 public class AiAssistantEntitlementService {
     @Autowired
     private CreditWalletService creditWallets;
-    public static final int DAILY_LIMIT = 3;
     public static final int FREE_MONTHLY_LIMIT = 3;
     public static final int OUT_OF_SCOPE_LOCK_THRESHOLD = 3;
     private final Duration reservationTtl;
@@ -26,39 +25,39 @@ public class AiAssistantEntitlementService {
     private final AiAssistantAccessRepository accessRepository;
     private final AiAssistantDailyUsageRepository usageRepository;
     private final AiAssistantQuotaReservationRepository reservationRepository;
-    private final BusinessContextService businessContext;
+    private final UserLookup userLookup;
     private final Clock clock;
 
     @Autowired
     public AiAssistantEntitlementService(AiAssistantAccessRepository accessRepository,
             AiAssistantDailyUsageRepository usageRepository,
             AiAssistantQuotaReservationRepository reservationRepository,
-            BusinessContextService businessContext,
+            UserLookup userLookup,
             SubscriptionService subscriptions,
             JdbcTemplate jdbc,
             @Value("${application.ai-assistant.usage-zone:Europe/Istanbul}") String usageZone,
             @Value("${application.ai-assistant.reservation-ttl:PT5M}") Duration reservationTtl) {
         this(accessRepository, usageRepository, reservationRepository,
-                businessContext, subscriptions, jdbc, Clock.system(ZoneId.of(usageZone)), reservationTtl);
+                userLookup, subscriptions, jdbc, Clock.system(ZoneId.of(usageZone)), reservationTtl);
     }
 
     AiAssistantEntitlementService(AiAssistantAccessRepository accessRepository,
             AiAssistantDailyUsageRepository usageRepository,
             AiAssistantQuotaReservationRepository reservationRepository,
-            BusinessContextService businessContext, Clock clock, Duration reservationTtl) {
-        this(accessRepository, usageRepository, reservationRepository, businessContext, null, null, clock, reservationTtl);
+            UserLookup userLookup, Clock clock, Duration reservationTtl) {
+        this(accessRepository, usageRepository, reservationRepository, userLookup, null, null, clock, reservationTtl);
     }
 
     public AiAssistantEntitlementService(AiAssistantAccessRepository accessRepository,
             AiAssistantDailyUsageRepository usageRepository,
             AiAssistantQuotaReservationRepository reservationRepository,
-            BusinessContextService businessContext, SubscriptionService subscriptions,
+            UserLookup userLookup, SubscriptionService subscriptions,
             JdbcTemplate jdbc, Clock clock, Duration reservationTtl) {
         if (reservationTtl == null || reservationTtl.isZero() || reservationTtl.isNegative())
             throw new IllegalArgumentException("AI assistant reservation TTL must be positive.");
         this.accessRepository=accessRepository; this.usageRepository=usageRepository;
         this.reservationRepository=reservationRepository;
-        this.businessContext=businessContext; this.clock=clock;
+        this.userLookup=userLookup; this.clock=clock;
         this.reservationTtl=reservationTtl;
         this.subscriptions=subscriptions;
         this.jdbc=jdbc;
@@ -66,7 +65,7 @@ public class AiAssistantEntitlementService {
 
     @Transactional
     public AiAssistantEntitlementResponse status(String email) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         AiAssistantAccess access=accessRepository.findByUserId(user.getId())
                 .orElseGet(() -> accessRepository.save(new AiAssistantAccess(user, now)));
         access.refresh(now);
@@ -75,16 +74,9 @@ public class AiAssistantEntitlementService {
 
     @Transactional
     public void assertCanAsk(String email) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         assertAccess(user, now);
-        BusinessAccount business=businessAccount(user);
-        if (business != null) {
-            lockBusiness(business);
-            if (businessUsed(business) + businessReservations(business, now) >= 10)
-                throw new IllegalStateException("Şirketin günlük AI Asistan soru hakkı doldu.");
-            return;
-        }
-        if (isFreePersonal(user)) {
+        if (isFreePlan(user)) {
             if (freeMonthlyCompleted(user) + freeMonthlyReservations(user, now) >= FREE_MONTHLY_LIMIT) {
                 throw new FreeAssistantQuotaExceededException(
                         "Bu ayki 3 ücretsiz AI Asistan soru hakkınızı kullandınız. " +
@@ -99,21 +91,16 @@ public class AiAssistantEntitlementService {
 
     @Transactional
     public UUID reserveQuestion(String email) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         // Free quota is monthly. Serialize reservations across all dates and devices,
         // rather than locking only today's daily-usage row.
-        boolean freePersonal = isFreePersonal(user);
-        if (freePersonal && jdbc != null) {
+        boolean freePlan = isFreePlan(user);
+        if (freePlan && jdbc != null) {
             jdbc.queryForObject("SELECT id FROM users WHERE id = ? FOR UPDATE",
                     Long.class, user.getId());
         }
         assertAccess(user, now);
-        BusinessAccount business=businessAccount(user);
-        if (business != null) {
-            lockBusiness(business);
-            if (businessUsed(business) + businessReservations(business, now) >= 10)
-                throw new IllegalStateException("Şirketin günlük AI Asistan kotası doldu.");
-        } else if (freePersonal) {
+        if (freePlan) {
             if (freeMonthlyCompleted(user) + freeMonthlyReservations(user, now) >= FREE_MONTHLY_LIMIT) {
                 throw new FreeAssistantQuotaExceededException(
                         "Bu ayki 3 ücretsiz AI Asistan soru hakkınızı kullandınız. " +
@@ -127,26 +114,18 @@ public class AiAssistantEntitlementService {
         UUID token=UUID.randomUUID();
         AiAssistantQuotaReservation reservation=new AiAssistantQuotaReservation(
                 token, user, LocalDate.now(clock), now, now.plus(reservationTtl));
-        if (freePersonal) reservation.markFreeMonthly();
-        if (business != null) reservation.assignBusiness(business);
+        if (freePlan) reservation.markFreeMonthly();
         reservationRepository.save(reservation);
         return token;
     }
 
     @Transactional
     public void completeReservedQuestion(String email, UUID token) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         AiAssistantQuotaReservation reservation=reservationRepository
                 .findOwnedForUpdate(token, user.getId())
                 .orElseThrow(() -> new IllegalStateException("AI quota reservation not found."));
-        if (reservation.getBusinessAccountId() != null) {
-            BusinessAccount business=businessContext.requireBusinessAccount(user);
-            if (!business.getId().equals(reservation.getBusinessAccountId()))
-                throw new IllegalStateException("Şirket rezervasyonu uyuşmuyor.");
-            lockBusiness(business);
-            reservation.complete(now);
-            jdbc.update("INSERT INTO ai_assistant_business_daily_usage (business_account_id, usage_date, successful_questions) VALUES (?, ?, 1) ON CONFLICT (business_account_id, usage_date) DO UPDATE SET successful_questions = ai_assistant_business_daily_usage.successful_questions + 1, updated_at = CURRENT_TIMESTAMP", business.getId(), java.sql.Date.valueOf(reservation.getUsageDate()));
-        } else if (reservation.isFreeMonthly()) {
+        if (reservation.isFreeMonthly()) {
             // Completed reservations ARE the monthly Free ledger; do not
             // charge the paid plan's daily usage counter.
             reservation.complete(now);
@@ -159,14 +138,14 @@ public class AiAssistantEntitlementService {
 
     @Transactional
     public void releaseReservedQuestion(String email, UUID token) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         reservationRepository.findOwnedForUpdate(token, user.getId())
                 .ifPresent(reservation -> reservation.release(now));
     }
 
     @Transactional
     public void recordOutOfScope(String email) {
-        User user=businessContext.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
+        User user=userLookup.requireUser(email); LocalDateTime now=LocalDateTime.now(clock);
         AiAssistantDailyUsage usage=findOrCreateUsageForUpdate(user); usage.recordOutOfScope(now);
         if (usage.getOutOfScopeAttempts() >= OUT_OF_SCOPE_LOCK_THRESHOLD) {
             AiAssistantAccess access=accessRepository.findByUserId(user.getId()).orElseThrow();
@@ -174,28 +153,9 @@ public class AiAssistantEntitlementService {
         }
     }
 
-    private BusinessAccount businessAccount(User user) {
-        if (subscriptions == null || jdbc == null || !businessContext.isBusinessWorkspace(user)) return null;
-        return businessContext.requireBusinessAccount(user);
-    }
-
-    private void lockBusiness(BusinessAccount business) {
-        jdbc.queryForObject("SELECT id FROM business_accounts WHERE id = ? FOR UPDATE", Long.class, business.getId());
-    }
-
-    private int businessUsed(BusinessAccount business) {
-        Integer used=jdbc.queryForObject("SELECT COALESCE(SUM(successful_questions), 0) FROM ai_assistant_business_daily_usage WHERE business_account_id = ? AND usage_date = ?", Integer.class, business.getId(), java.sql.Date.valueOf(LocalDate.now(clock)));
-        return used == null ? 0 : used;
-    }
-
-    private int businessReservations(BusinessAccount business, LocalDateTime now) {
-        return Math.toIntExact(reservationRepository.countBusinessActive(business.getId(), LocalDate.now(clock), now));
-    }
-
-    private boolean isFreePersonal(User user) {
+    private boolean isFreePlan(User user) {
         return subscriptions != null
-                && subscriptions.getEffectivePlan(user) == SubscriptionPlan.FREE
-                && businessAccount(user) == null;
+                && subscriptions.getEffectivePlan(user) == SubscriptionPlan.FREE;
     }
 
     private LocalDate freeMonthStart() {
@@ -215,12 +175,8 @@ public class AiAssistantEntitlementService {
     }
 
     private int dailyLimit(User user) {
-        if (subscriptions == null) return DAILY_LIMIT;
-        return switch (subscriptions.getEffectivePlan(user)) {
-            case PRO -> 5;
-            case BUSINESS -> 10;
-            default -> DAILY_LIMIT;
-        };
+        return (subscriptions == null ? SubscriptionPlan.FREE : subscriptions.getEffectivePlan(user))
+                .dailyAssistantQuestions();
     }
 
     private void assertAccess(User user, LocalDateTime now) {
@@ -235,12 +191,6 @@ public class AiAssistantEntitlementService {
         if (access.getLockedUntil() != null && access.getLockedUntil().isAfter(now)) {
             return false;
         }
-        if (subscriptions != null) {
-            if (businessAccount(user) != null) return true;
-            if (subscriptions.getEffectivePlan(user) != SubscriptionPlan.FREE) return true;
-        }
-        // The FREE plan includes three AI Assistant questions per calendar month.
-        // Past 7-day Plus trials no longer grant any upgraded plan or limits.
         return subscriptions != null || existingAccess;
     }
 
@@ -248,10 +198,6 @@ public class AiAssistantEntitlementService {
         access.refresh(now);
         if (access.getLockedUntil() != null && access.getLockedUntil().isAfter(now)) {
             return AiAssistantAccessStatus.LOCKED;
-        }
-        if (subscriptions != null && (businessAccount(user) != null
-                || subscriptions.getEffectivePlan(user) != SubscriptionPlan.FREE)) {
-            return AiAssistantAccessStatus.ACTIVE;
         }
         return subscriptions != null
                 ? AiAssistantAccessStatus.ACTIVE
@@ -274,8 +220,7 @@ public class AiAssistantEntitlementService {
 
     private AiAssistantEntitlementResponse response(User user, AiAssistantAccess access, LocalDateTime now) {
         if (creditWallets!=null) {
-            boolean company=businessContext.isBusinessWorkspace(user);
-            var balance=creditWallets.account(user,company).balances().get("ASSISTANT");
+            var balance=creditWallets.account(user).balances().get("ASSISTANT");
             int available=Math.toIntExact(balance.available());
             boolean locked=access.getLockedUntil()!=null && access.getLockedUntil().isAfter(now);
             return new AiAssistantEntitlementResponse(locked?AiAssistantAccessStatus.LOCKED:AiAssistantAccessStatus.ACTIVE,
@@ -286,14 +231,9 @@ public class AiAssistantEntitlementService {
         int used=usage == null ? 0 : usage.getSuccessfulQuestions();
         int reserved=activeReservations(user, now);
         int out=usage == null ? 0 : usage.getOutOfScopeAttempts();
-        BusinessAccount business=businessAccount(user);
-        boolean freePersonal = business == null && isFreePersonal(user);
+        boolean freePlan = isFreePlan(user);
         int limit=dailyLimit(user);
-        if (business != null) {
-            limit=10;
-            used=businessUsed(business);
-            reserved=businessReservations(business, now);
-        } else if (freePersonal) {
+        if (freePlan) {
             limit=FREE_MONTHLY_LIMIT;
             used=Math.toIntExact(freeMonthlyCompleted(user));
             reserved=Math.toIntExact(freeMonthlyReservations(user, now));
@@ -303,6 +243,6 @@ public class AiAssistantEntitlementService {
                 assistantStatus(user, access, now), hasAssistantAccess(user, access, now) && remaining > 0,
                 limit, used, remaining, out, null,
                 access.getSubscriptionExpiresAt(), access.getLockedUntil(),
-                freePersonal ? "MONTHLY" : "DAILY");
+                freePlan ? "MONTHLY" : "DAILY");
     }
 }

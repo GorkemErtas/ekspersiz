@@ -125,6 +125,30 @@ class AiAssistantGenerationServiceTest {
     }
 
     @Test
+    void webSearchReceivesOnlyPublicFollowUpAndRejectsUngroundedAnswers() {
+        when(models.generateContent(anyString(), anyString(), any())).thenReturn(
+                GenerateContentResponse.builder().candidates(Candidate.builder().finishReason("STOP")
+                        .content(Content.fromParts(Part.fromText("No sources"))).build()).build());
+        assertThrows(IllegalStateException.class, () -> service.generate("34ABC123 için?", plan("PUBLIC_WEB", List.of()),
+                "PRIVATE", List.of(new HistoryMessage("assistant", "PRIVATE HISTORY")), Map.of("brand", "PRIVATE")));
+        var prompt = ArgumentCaptor.forClass(String.class);
+        verify(models).generateContent(anyString(), prompt.capture(), any());
+        assertTrue(prompt.getValue().contains("Lastik basıncı?"));
+        assertFalse(prompt.getValue().contains("PRIVATE"));
+        assertFalse(prompt.getValue().contains("34ABC123"));
+    }
+
+    @Test
+    void missingOrIdentifyingSearchQueryNeverCallsGemini() {
+        for (String query : Arrays.asList(null, "34 ABC 123", "test@example.com", "WVWZZZ1JZXW000001")) {
+            var plan = new AiAssistantPlanResponse("VEHICLE_GENERAL", true, false, "PUBLIC_WEB", null,
+                    "test", 1, 1, 0, true, false, null, List.of(), query);
+            assertThrows(IllegalStateException.class, () -> service.generate("Soru", plan, null, List.of(), null));
+        }
+        verifyNoInteractions(models);
+    }
+
+    @Test
     void invalidBudgetsFailAtStartup() {
         assertThrows(IllegalArgumentException.class, () -> new AiAssistantGenerationService(models, "m", 100, 8192));
         assertThrows(IllegalArgumentException.class, () -> new AiAssistantGenerationService(models, "m", 4096, 2048));
@@ -137,6 +161,8 @@ class AiAssistantGenerationServiceTest {
 
     private GenerateContentResponse response(String reason, String text) {
         return GenerateContentResponse.builder().candidates(Candidate.builder()
+                .groundingMetadata(com.google.genai.types.GroundingMetadata.builder()
+                        .groundingChunks(List.of(com.google.genai.types.GroundingChunk.builder().build())).build())
                 .finishReason(reason).content(Content.fromParts(Part.fromText(text))).build()).build();
     }
 
@@ -144,6 +170,6 @@ class AiAssistantGenerationServiceTest {
             List<AiAssistantPlanResponse.AiAssistantRetrievedContext> context) {
         return new AiAssistantPlanResponse("GENERAL", true, "APP_KNOWLEDGE".equals(source), source,
                 "USER_DATA".equals(source) ? "getUpcomingReminders" : null,
-                "test", 0.9, 0.9, 0.9, true, false, null, context);
+                "test", 0.9, 0.9, 0.9, true, false, null, context, "PUBLIC_WEB".equals(source) ? "Lastik basıncı?" : null);
     }
 }
