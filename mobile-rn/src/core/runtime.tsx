@@ -40,11 +40,5 @@ export const useSession = () =>
   );
 export const protectedKey = (resource: string) => {
   const state = session.getSnapshot();
-  return [
-    state.profile?.id,
-    state.workspace,
-    state.workspace === 'BUSINESS' ? state.profile?.businessAccount?.id : null,
-    state.generation,
-    resource,
-  ];
+  return [state.profile?.id, state.generation, resource];
 };

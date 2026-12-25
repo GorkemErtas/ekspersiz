@@ -56,7 +56,6 @@ test('native ID token is exchanged for server credentials; Google success alone 
     fullName: 'Deniz',
     email: 'deniz@example.com',
     subscriptionPlan: 'FREE',
-    businessAccount: null,
   });
   await googleLogin();
   expect(api.request).toHaveBeenCalledWith('/auth/google', {

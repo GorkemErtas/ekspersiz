@@ -5,7 +5,6 @@ import type {
   AppNotification,
   AssistantEntitlement,
   BillingOverview,
-  BusinessMember,
   CreditOverview,
   DamageRecord,
   HistoryItem,
@@ -17,7 +16,7 @@ import type {
   Vehicle,
   VehicleOverview,
 } from './models';
-import { positiveId } from './models';
+import { isIndividualCreditSku, positiveId } from './models';
 
 /** Decode collection/object envelopes before publishing server state. */
 export function object<T>(value: unknown): T {
@@ -192,33 +191,6 @@ export const inspections = {
   finalize: (id: number) =>
     write<DamageRecord>(`${idPath('/inspections', id)}/damage-record/finalize`),
 };
-export const business = {
-  members: (signal?: AbortSignal) =>
-    getList<BusinessMember>('/business-members', signal),
-  create: async (companyName: string) => {
-    await api.request('/business-accounts', {
-      method: 'POST',
-      body: { companyName: companyName.trim() },
-    });
-    await refreshProfile();
-  },
-  invite: (email: string) =>
-    api.request('/business-invitations', {
-      method: 'POST',
-      body: { email: email.trim().toLowerCase() },
-    }),
-  accept: async (code: string) => {
-    await api.request('/business-invitations/accept', {
-      method: 'POST',
-      body: { code: code.trim() },
-    });
-    await refreshProfile();
-  },
-  remove: async (id: number) => {
-    await api.request(idPath('/business-members', id), { method: 'DELETE' });
-    await refreshProfile();
-  },
-};
 export const notifications = {
   list: (signal?: AbortSignal) =>
     getList<AppNotification>('/notifications?unreadOnly=false', signal),
@@ -232,7 +204,15 @@ export const notifications = {
 export const billingApi = {
   overview: () => get<BillingOverview>('/billing'),
   sync: () => write<BillingOverview>('/billing/sync'),
-  credits: (signal?: AbortSignal) => get<CreditOverview>('/credits', signal),
+  credits: async (signal?: AbortSignal) => {
+    const credits = await get<CreditOverview>('/credits', signal);
+    return {
+      ...credits,
+      products: credits.products.filter((item) =>
+        isIndividualCreditSku(item.productId),
+      ),
+    };
+  },
 };
 export const assistantEntitlement = (signal?: AbortSignal) =>
   get<AssistantEntitlement>('/ai-assistant/entitlement', signal);

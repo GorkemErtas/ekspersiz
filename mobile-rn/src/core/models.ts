@@ -173,13 +173,6 @@ export interface AppNotification {
   read: boolean;
   createdAt: string;
 }
-export interface BusinessMember {
-  id: number;
-  userId: number;
-  fullName: string;
-  email: string;
-  role: string;
-}
 export interface Source {
   name: string;
   url?: string | null;
@@ -239,20 +232,22 @@ export interface CreditProduct {
   productId: string;
   resource: string;
   quantity: number;
-  business: boolean;
   referencePrice: number;
 }
 export interface CreditAccount {
   canPurchase: boolean;
-  owner: boolean;
   usedSlots: number;
   totalSlots: number;
   balances: Record<string, { available: number; periodic: number }>;
 }
 export interface CreditOverview {
   personal: CreditAccount | null;
-  company: CreditAccount | null;
   products: CreditProduct[];
+}
+
+// During rollback an older API can still return retired credit packages.
+export function isIndividualCreditSku(sku: string) {
+  return !sku.endsWith('_business');
 }
 
 export function positiveId(value: unknown): number {

@@ -7,19 +7,11 @@ const user: UserProfile = {
   fullName: 'Deniz',
   email: 'deniz@example.com',
   subscriptionPlan: 'FREE',
-  businessAccount: {
-    id: 9,
-    companyName: 'Şirket',
-    role: 'MEMBER',
-    sandbox: false,
-    workspaceAvailable: true,
-    workspaceAccessStatus: 'ACTIVE',
-  },
 };
 function reply(
   body: unknown,
   status = 200,
-  headers: Record<string, string> = { 'x-workspace': 'BUSINESS' },
+  headers: Record<string, string> = {},
 ): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -46,7 +38,7 @@ async function setup() {
   const api = new Api('http://localhost:8080/api/v1', session, transport);
   return { api, session, transport };
 }
-test('authenticated requests send bearer and selected workspace headers', async () => {
+test('authenticated requests send bearer and legacy personal headers', async () => {
   const { api, transport } = await setup();
   transport.mockResolvedValue(reply([]));
   await api.request('/vehicles');
@@ -55,14 +47,14 @@ test('authenticated requests send bearer and selected workspace headers', async 
     expect.objectContaining({
       headers: expect.objectContaining({
         Authorization: 'Bearer jwt',
-        'X-Workspace': 'BUSINESS',
+        'X-Workspace': 'PERSONAL',
       }),
     }),
   );
 });
-test('workspace response echo is mandatory before data is exposed', async () => {
+test('a conflicting legacy response header blocks data exposure', async () => {
   const { api, transport } = await setup();
-  transport.mockResolvedValue(reply([], 200, {}));
+  transport.mockResolvedValue(reply([], 200, { 'x-workspace': 'BUSINESS' }));
   await expect(api.request('/vehicles')).rejects.toMatchObject({ status: 503 });
 });
 test('unauthenticated login has no bearer or workspace and bad credentials do not invalidate a session', async () => {
@@ -106,26 +98,6 @@ test('old 401 after password token rotation cannot invalidate replacement token'
   finish(reply({}, 401));
   await expect(request).rejects.toBeInstanceOf(StaleSessionError);
   expect(session.getSnapshot().token).toBe('rotated');
-});
-test('WORKSPACE_UNAVAILABLE preserves personal access and membership', async () => {
-  const { api, transport, session } = await setup();
-  transport.mockResolvedValue(
-    reply(
-      {
-        message: 'Şirket erişimi sona erdi.',
-        validationErrors: { code: 'WORKSPACE_UNAVAILABLE' },
-      },
-      403,
-    ),
-  );
-  await expect(api.request('/vehicles')).rejects.toMatchObject({
-    code: 'WORKSPACE_UNAVAILABLE',
-  });
-  expect(session.getSnapshot()).toMatchObject({
-    token: 'jwt',
-    workspace: 'PERSONAL',
-    profile: { businessAccount: { id: 9 } },
-  });
 });
 test('change-password persists replacement token from response header', async () => {
   const { api, transport, session } = await setup();

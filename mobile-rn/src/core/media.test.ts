@@ -17,7 +17,6 @@ async function setup() {
       fullName: 'Deniz',
       email: 'd@example.com',
       subscriptionPlan: 'FREE',
-      businessAccount: null,
     },
     session.beginLogin(),
   );
@@ -79,14 +78,14 @@ test('streamed image chunks are joined without using an unbounded arrayBuffer re
   expect(reply.arrayBuffer).not.toHaveBeenCalled();
   expect(reader.releaseLock).toHaveBeenCalled();
 });
-test('protected bytes require the selected workspace echo', async () => {
+test('protected bytes reject conflicting legacy headers', async () => {
   const x = await setup();
   x.transport.mockResolvedValue(
     response(new ArrayBuffer(2), { 'x-workspace': 'BUSINESS' }),
   );
   await expect(
     x.api.request('/inspections/1/image', { binary: true }),
-  ).rejects.toThrow('alanını doğrulamadı');
+  ).rejects.toThrow('hesabınızı doğrulamadı');
 });
 test('oversized images are rejected before reading a declared large body', async () => {
   const x = await setup(),
@@ -115,7 +114,7 @@ test('late binary body cannot escape a logout boundary', async () => {
   finish(new ArrayBuffer(1));
   await expect(pending).rejects.toBeInstanceOf(StaleSessionError);
 });
-test('generic forbidden responses invalidate protected media independently of membership', async () => {
+test('generic forbidden responses invalidate protected media on access denial', async () => {
   const x = await setup(),
     clear = jest.fn(),
     dispose = registerMediaCleanup(clear);

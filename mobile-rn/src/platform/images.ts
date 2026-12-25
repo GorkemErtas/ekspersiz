@@ -113,7 +113,7 @@ export async function protectedImage(id: number, signal?: AbortSignal) {
   session.check(snapshot.generation);
   if (inspection.id !== id) throw new Error('İnceleme kimliği doğrulanamadı.');
   if (!inspection.imagePath) throw new Error('Fotoğraf bulunamadı.');
-  const key = `${snapshot.profile?.id}-${snapshot.workspace}-${snapshot.generation}-${id}-${inspection.imagePath}`;
+  const key = `${snapshot.profile?.id}-${snapshot.generation}-${id}-${inspection.imagePath}`;
   const existing = files.get(key);
   if (existing && new File(existing.uri).exists) {
     files.delete(key);
@@ -130,7 +130,7 @@ export async function protectedImage(id: number, signal?: AbortSignal) {
   directory.create({ idempotent: true, intermediates: true });
   const file = new File(
     directory,
-    `${snapshot.profile?.id}-${snapshot.workspace}-${snapshot.generation}-${id}.jpg`,
+    `${snapshot.profile?.id}-${snapshot.generation}-${id}.jpg`,
   );
   file.write(new Uint8Array(bytes));
   session.check(snapshot.generation);

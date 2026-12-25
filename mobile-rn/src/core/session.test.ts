@@ -6,15 +6,7 @@ export const user: UserProfile = {
   id: 1,
   fullName: 'Deniz Yılmaz',
   email: 'deniz@example.com',
-  subscriptionPlan: 'BUSINESS',
-  businessAccount: {
-    id: 9,
-    companyName: 'Deniz Otomotiv',
-    role: 'OWNER',
-    sandbox: false,
-    workspaceAvailable: true,
-    workspaceAccessStatus: 'ACTIVE',
-  },
+  subscriptionPlan: 'PRO',
 };
 function setup() {
   const values = new Map<string, string>();
@@ -49,64 +41,38 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-test('membership and personal BUSINESS plan never imply available Business workspace', () => {
-  const profile = parseProfile({
-    ...user,
-    businessAccount: {
-      ...user.businessAccount,
-      workspaceAccessStatus: 'EXPIRED',
-    },
-  });
-  expect(profile.businessAccount?.workspaceAvailable).toBe(false);
+test('old preferences are erased on login and never determine the account', async () => {
+  const { session, values } = setup();
+  values.set('workspace.user.1', 'BUSINESS');
+  await login(session);
+  expect(values.has('workspace.user.1')).toBe(false);
+  expect(session.getSnapshot().profile).toEqual(user);
+  expect(session.getSnapshot()).not.toHaveProperty('workspace');
 });
-test('unrecognized membership role fails closed', () => {
-  expect(() =>
-    parseProfile({
-      ...user,
-      businessAccount: { ...user.businessAccount, role: 'ADMIN' },
-    }),
-  ).toThrow();
-});
-test('new sessions honor only server-confirmed availability and saved PERSONAL preference', async () => {
+test('restoring a token clears old preferences even without a new login', async () => {
   const { session, values } = setup();
   values.set('workspace.user.1', 'PERSONAL');
-  await login(session);
-  expect(session.getSnapshot().workspace).toBe('PERSONAL');
+  values.set('access_token', 'token');
+  await session.restore();
+  await session.refreshProfile(async () => user);
+  expect(values.has('workspace.user.1')).toBe(false);
+  expect(session.getSnapshot().token).toBe('token');
 });
-test('workspace publication follows authorization and evicts protected query data', async () => {
+test('unsupported plans fail closed and obsolete profile fields are discarded', () => {
+  expect(() =>
+    parseProfile({ ...user, subscriptionPlan: 'BUSINESS' }),
+  ).toThrow();
+  expect(parseProfile({ ...user, businessAccount: { id: 9 } })).toEqual(user);
+});
+test('account changes abort work and evict private records', async () => {
   const { session, query } = setup();
   await login(session);
-  query.setQueryData(['private-report'], 'business report');
-  const server = deferred<unknown>();
-  const change = session.select('PERSONAL', () => server.promise);
-  expect(session.getSnapshot().workspace).toBe('BUSINESS');
-  server.resolve({ type: 'PERSONAL', userId: 1, businessId: null });
-  await change;
+  const controller = new AbortController();
+  session.track(controller);
+  query.setQueryData(['private-report'], 'private');
+  await login(session, { ...user, id: 2 });
+  expect(controller.signal.aborted).toBe(true);
   expect(query.getQueryData(['private-report'])).toBeUndefined();
-  expect(session.getSnapshot().workspace).toBe('PERSONAL');
-});
-test('workspace identity mismatch rejects without publishing', async () => {
-  const { session } = setup();
-  await login(session);
-  await expect(
-    session.select('PERSONAL', async () => ({
-      type: 'PERSONAL',
-      userId: 2,
-      businessId: null,
-    })),
-  ).rejects.toThrow();
-  expect(session.getSnapshot().workspace).toBe('BUSINESS');
-});
-test('expired Business falls back to PERSONAL without deleting membership or token', async () => {
-  const { session } = setup();
-  await login(session);
-  session.revokeBusiness();
-  expect(session.getSnapshot()).toMatchObject({
-    workspace: 'PERSONAL',
-    token: 'token',
-    profile: { businessAccount: { id: 9, workspaceAvailable: false } },
-  });
-  await expect(session.select('BUSINESS', jest.fn())).rejects.toThrow();
 });
 test('plan refresh during reconciliation retains request generation', async () => {
   const { session } = setup();
@@ -117,33 +83,6 @@ test('plan refresh during reconciliation retains request generation', async () =
     subscriptionPlan: 'FREE',
   }));
   expect(session.getSnapshot().generation).toBe(generation);
-});
-test('role change cancels requests and clears protected data', async () => {
-  const { session } = setup();
-  await login(session);
-  const controller = new AbortController();
-  session.track(controller);
-  await session.refreshProfile(async () => ({
-    ...user,
-    businessAccount: { ...user.businessAccount!, role: 'MEMBER' },
-  }));
-  expect(controller.signal.aborted).toBe(true);
-});
-
-test('an expiry found by profile refresh persists PERSONAL across a later login', async () => {
-  const { session, values } = setup();
-  await login(session);
-  await session.refreshProfile(async () => ({
-    ...user,
-    businessAccount: {
-      ...user.businessAccount!,
-      workspaceAvailable: false,
-      workspaceAccessStatus: 'EXPIRED',
-    },
-  }));
-  expect(values.get('workspace.user.1')).toBe('PERSONAL');
-  await login(session);
-  expect(session.getSnapshot().workspace).toBe('PERSONAL');
 });
 test('older profile response cannot overwrite a newer refresh', async () => {
   const { session } = setup();
@@ -188,13 +127,13 @@ test('secure writes serialize so pending login cannot resurrect credentials afte
   await logout;
   expect(values.has('access_token')).toBe(false);
 });
-test('stale workspace authorization cannot cross user login', async () => {
+test('stale profile requests cannot cross a new login', async () => {
   const { session } = setup();
   await login(session);
-  const authorization = deferred<unknown>();
-  const switchRequest = session.select('PERSONAL', () => authorization.promise);
-  await login(session, { ...user, id: 2, businessAccount: null });
-  authorization.resolve({ type: 'PERSONAL', userId: 1, businessId: null });
-  await expect(switchRequest).rejects.toBeInstanceOf(StaleSessionError);
+  const pending = deferred<UserProfile>();
+  const refresh = session.refreshProfile(() => pending.promise);
+  await login(session, { ...user, id: 2 });
+  pending.resolve(user);
+  await expect(refresh).rejects.toBeInstanceOf(StaleSessionError);
   expect(session.getSnapshot().profile?.id).toBe(2);
 });

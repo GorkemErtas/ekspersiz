@@ -1,4 +1,4 @@
-import { isRecord, type Workspace } from './contracts';
+import { isRecord } from './contracts';
 import { Session, StaleSessionError } from './session';
 import { clearProtectedMedia } from './protectedResources';
 
@@ -16,7 +16,6 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   auth?: boolean;
-  workspace?: Workspace;
   timeout?: number;
   signal?: AbortSignal;
   binary?: boolean;
@@ -55,7 +54,6 @@ export class Api {
     }
     const snapshot = this.session.getSnapshot();
     const auth = options.auth !== false;
-    const workspace = options.workspace ?? snapshot.workspace;
     const controller = new AbortController();
     const untrack = this.session.track(controller);
     const abort = () => controller.abort();
@@ -74,7 +72,7 @@ export class Api {
         headers: {
           Accept: 'application/json',
           ...(!multipart ? { 'Content-Type': 'application/json' } : {}),
-          ...(auth ? { 'X-Workspace': workspace } : {}),
+          ...(auth ? { 'X-Workspace': 'PERSONAL' } : {}),
           ...(auth && snapshot.token
             ? { Authorization: `Bearer ${snapshot.token}` }
             : {}),
@@ -89,12 +87,11 @@ export class Api {
         signal: controller.signal,
       });
       this.session.check(snapshot.generation);
+      // Pin requests during the rollback window. Legacy servers default to the user's last membership.
+      const scope = response.headers.get('x-workspace');
+      if (auth && response.ok && scope && scope !== 'PERSONAL')
+        throw new ApiError(503, 'Sunucu hesabınızı doğrulamadı.');
       if (response.ok && options.binary) {
-        if (auth && response.headers.get('x-workspace') !== workspace)
-          throw new ApiError(
-            503,
-            'Sunucu seçilen çalışma alanını doğrulamadı.',
-          );
         const limit = 10 * 1024 * 1024;
         if (Number(response.headers.get('content-length')) > limit)
           throw new ApiError(413, 'Görsel çok büyük.');
@@ -149,14 +146,6 @@ export class Api {
             ? body.validationErrors
             : undefined;
         const code = typeof errors?.code === 'string' ? errors.code : undefined;
-        if (
-          auth &&
-          response.status === 403 &&
-          workspace === 'BUSINESS' &&
-          code === 'WORKSPACE_UNAVAILABLE'
-        ) {
-          this.session.revokeBusiness();
-        }
         if (auth && response.status === 401) {
           if (snapshot.token !== this.session.getSnapshot().token)
             throw new StaleSessionError();
@@ -174,20 +163,6 @@ export class Api {
               ? 'Oturumunuz sona erdi. Lütfen tekrar giriş yapın.'
               : 'Sunucu işlemi tamamlayamadı.',
           code,
-        );
-      }
-      const identity =
-        path.startsWith('/auth/') ||
-        path.startsWith('/app/') ||
-        path === '/health';
-      if (
-        auth &&
-        !identity &&
-        response.headers.get('x-workspace') !== workspace
-      ) {
-        throw new ApiError(
-          503,
-          'Sunucu seçilen çalışma alanını doğrulamadı. Lütfen daha sonra tekrar deneyin.',
         );
       }
       if (path === '/auth/change-password') {

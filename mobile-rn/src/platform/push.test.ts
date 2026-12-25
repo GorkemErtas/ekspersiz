@@ -169,7 +169,7 @@ test('a permission dialog completed after logout cannot register the former sess
   await registering;
   expect(mockRequest).not.toHaveBeenCalled();
 });
-test('late callbacks from a previous workspace cannot navigate or invalidate a new session', async () => {
+test('late callbacks from a previous session cannot navigate or invalidate a new session', async () => {
   const open = jest.fn(),
     unsubscribe = push.watchPush(open);
   mockState.generation++;
@@ -217,7 +217,7 @@ test('a restarted process can invalidate its native token without an in-memory r
   expect(mockRequest).not.toHaveBeenCalled();
 });
 
-test('workspace changes do not POST an unchanged user/device token again', async () => {
+test('session refreshes do not POST an unchanged user/device token again', async () => {
   await push.registerDevice();
   mockState.generation++;
   await push.registerDevice();
