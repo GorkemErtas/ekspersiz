@@ -91,7 +91,7 @@ const gateway: StoreGateway = {
 export const billing = new BillingService(api, session, gateway, {
   read: async (scope) => {
     const state = session.getSnapshot();
-    const legacyKey = `pending-credit.${state.profile!.id}.${state.workspace}.${state.workspace === 'BUSINESS' ? (state.profile!.businessAccount?.id ?? 0) : 'personal'}`;
+    const legacyKey = `pending-credit.${state.profile!.id}.PERSONAL.personal`;
     const key = `pending-credit.${scope}`;
     // Preserve journals created by the migration client; copy before deleting.
     const legacy = await SecureStore.getItemAsync(legacyKey);

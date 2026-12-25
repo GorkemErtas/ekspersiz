@@ -1,5 +1,6 @@
 import type { Api } from '../../core/api';
 import type { Session } from '../../core/session';
+import { isIndividualCreditSku } from '../../core/models';
 import type {
   BillingOverview,
   BillingPlan,
@@ -55,7 +56,7 @@ export class PaymentPending extends Error {
     );
   }
 }
-/** Single native store identity/sheet at a time, including user/workspace changes. */
+/** Single native store identity/sheet at a time, including session changes. */
 export class BillingService {
   private busy = false;
   private pending = new Map<string, PendingCredit[]>();
@@ -65,8 +66,6 @@ export class BillingService {
   private scope() {
     const state = this.session.getSnapshot();
     if (!state.profile) throw new Error('Önce giriş yapın.');
-    // RevenueCat identity belongs to the user. A workspace/company change must
-    // not bypass an unresolved payment or replace its server purchase intent.
     return `user.${state.profile.id}`;
   }
   isPending(sku: string) {
@@ -138,6 +137,7 @@ export class BillingService {
               );
             continue;
           }
+          if (!isIndividualCreditSku(item.sku)) continue;
           const transaction =
             item.transaction ??
             transactions.find(
@@ -176,8 +176,10 @@ export class BillingService {
     });
   }
   async purchaseCredit(product: CreditProduct) {
+    if (!isIndividualCreditSku(product.productId))
+      throw new Error('Paket artık kullanılamıyor.');
     return this.exclusive(async () => {
-      const { generation, workspace } = this.session.getSnapshot();
+      const { generation } = this.session.getSnapshot();
       const scope = this.scope(),
         pending = await this.readPending(scope);
       this.check(generation);
@@ -185,18 +187,10 @@ export class BillingService {
         throw new PaymentPending();
       const credits = await this.api.request<CreditOverview>('/credits');
       this.check(generation);
-      const account =
-        workspace === 'BUSINESS' ? credits.company : credits.personal;
-      if (
-        !account?.canPurchase ||
-        (workspace === 'BUSINESS' && !account.owner) ||
-        product.business !== (workspace === 'BUSINESS')
-      )
-        throw new Error('Seçili çalışma alanında satın alma yetkiniz yok.');
+      if (!credits.personal?.canPurchase)
+        throw new Error('Bu hesap için satın alma yapılamıyor.');
       const canonical = credits.products.find(
-        (item) =>
-          item.productId === product.productId &&
-          item.business === product.business,
+        (item) => item.productId === product.productId,
       );
       if (!canonical) throw new Error('Paket artık kullanılamıyor.');
       const overview = await this.overview();
@@ -265,16 +259,12 @@ export class BillingService {
   }
   async purchasePlan(plan: BillingPlan) {
     return this.exclusive(async () => {
-      const { generation, profile } = this.session.getSnapshot();
+      const { generation } = this.session.getSnapshot();
       const scope = this.scope(),
         pending = await this.readPending(scope);
       this.check(generation);
-      if (
-        plan.plan === 'BUSINESS' &&
-        profile?.businessAccount &&
-        profile.businessAccount.role !== 'OWNER'
-      )
-        throw new Error('Business satın alma işlemini şirket sahibi yönetir.');
+      if (!['PLUS', 'PRO'].includes(plan.plan))
+        throw new Error('Bu plan mağaza üzerinden satın alınamaz.');
       const overview = await this.overview();
       this.check(generation);
       if (!(await this.gateway.configure(overview.status.billingCustomerId)))
@@ -311,8 +301,7 @@ export class BillingService {
       const changing =
         verified.status.currentPlan !== 'FREE' &&
         verified.status.currentPlan !== canonical.plan;
-      const rank = (value: string) =>
-        ['FREE', 'PLUS', 'PRO', 'BUSINESS'].indexOf(value);
+      const rank = (value: string) => ['FREE', 'PLUS', 'PRO'].indexOf(value);
       if (changing && !verified.status.productId)
         throw new Error(
           'Mevcut mağaza aboneliği doğrulanamadı. Yeniden ödeme yapmadan aboneliği kontrol edin.',

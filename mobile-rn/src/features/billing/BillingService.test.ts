@@ -12,7 +12,6 @@ import {
 const product: CreditProduct = {
   productId: 'analysis_10',
   quantity: 10,
-  business: false,
   resource: 'ANALYSIS',
   referencePrice: 100,
 };
@@ -27,11 +26,11 @@ const overview: BillingOverview = {
   },
   plans: [
     {
-      plan: 'BUSINESS',
-      title: 'Business',
+      plan: 'PRO',
+      title: 'Pro',
       description: '',
-      productId: 'business',
-      packageIdentifier: 'business_monthly',
+      productId: 'eksper_pro_monthly',
+      packageIdentifier: 'pro_monthly',
       fallbackMonthlyPrice: 100,
       currency: 'TRY',
       highlighted: true,
@@ -55,7 +54,6 @@ async function setup() {
       fullName: 'Deniz',
       email: 'deniz@example.com',
       subscriptionPlan: 'FREE',
-      businessAccount: null,
     },
     session.beginLogin(),
   );
@@ -64,8 +62,7 @@ async function setup() {
       order.push(path);
       if (path === '/credits')
         return {
-          personal: { canPurchase: true, owner: true },
-          company: null,
+          personal: { canPurchase: true },
           products: [product],
         };
       if (path.startsWith('/credits/purchases/')) return { confirmed: true };
@@ -114,6 +111,17 @@ async function setup() {
     ),
   };
 }
+test('a retired package from an older API cannot open checkout', async () => {
+  const x = await setup();
+  await expect(
+    x.service.purchaseCredit({
+      ...product,
+      productId: 'eksper_analysis_10_business',
+    }),
+  ).rejects.toThrow('Paket artık kullanılamıyor.');
+  expect(x.request).not.toHaveBeenCalled();
+  expect(x.gateway.purchase).not.toHaveBeenCalled();
+});
 test('credit intent precedes payment; only server-confirmed transactions grant success', async () => {
   const x = await setup();
   await expect(x.service.purchaseCredit(product)).resolves.toBe(true);
@@ -196,9 +204,9 @@ test('a session change during pending journal cleanup stops subsequent transacti
   const x = await setup();
   await x.pendingStore.write('user.7', [
     {
-      sku: 'business',
+      sku: 'eksper_pro_monthly',
       kind: 'subscription',
-      plan: 'BUSINESS',
+      plan: 'PRO',
       at: Date.now(),
       known: [],
     },
@@ -211,14 +219,12 @@ test('a session change during pending journal cleanup stops subsequent transacti
   ]);
   x.request.mockResolvedValue({
     ...overview,
-    status: { ...overview.status, currentPlan: 'BUSINESS' },
+    status: { ...overview.status, currentPlan: 'PRO' },
   });
   x.pendingStore.write.mockImplementationOnce(async () => {
     await x.session.logout();
   });
-  await expect(x.service.load()).rejects.toThrow(
-    'Çalışma alanı veya oturum değişti',
-  );
+  await expect(x.service.load()).rejects.toThrow('Oturum değişti');
   expect(
     x.request.mock.calls.some(([path]) =>
       path.startsWith('/credits/purchases/'),
@@ -292,12 +298,12 @@ test('an old refund reconciliation warning never requests another payment for a 
     ...overview,
     status: {
       ...overview.status,
-      currentPlan: 'BUSINESS',
+      currentPlan: 'PRO',
       verificationStatus: 'PURCHASE_RECONCILIATION_PENDING',
     },
   });
   const result = await x.service.purchasePlan(overview.plans[0]!);
-  expect(result.status.currentPlan).toBe('BUSINESS');
+  expect(result.status.currentPlan).toBe('PRO');
   expect(result.status.verificationStatus).toBe(
     'PURCHASE_RECONCILIATION_PENDING',
   );
@@ -308,9 +314,9 @@ test('an unknown subscription payment survives a service restart and cannot open
   const x = await setup();
   (x.gateway.packages as jest.Mock).mockResolvedValue([
     {
-      identifier: 'business_monthly',
+      identifier: 'pro_monthly',
       storeProduct: {
-        identifier: 'business',
+        identifier: 'eksper_pro_monthly',
         price: 100,
         currencyCode: 'TRY',
         priceString: '₺100',
@@ -339,9 +345,9 @@ test('subscription cancellation clears its journal; server-lagged success keeps 
   const x = await setup();
   (x.gateway.packages as jest.Mock).mockResolvedValue([
     {
-      identifier: 'business_monthly',
+      identifier: 'pro_monthly',
       storeProduct: {
-        identifier: 'business',
+        identifier: 'eksper_pro_monthly',
         price: 100,
         currencyCode: 'TRY',
         priceString: '₺100',
@@ -354,17 +360,17 @@ test('subscription cancellation clears its journal; server-lagged success keeps 
   await expect(
     x.service.purchasePlan(overview.plans[0]!),
   ).rejects.toBeInstanceOf(PaymentCancelled);
-  expect(x.service.isPending('business')).toBe(false);
+  expect(x.service.isPending('eksper_pro_monthly')).toBe(false);
   await expect(
     x.service.purchasePlan(overview.plans[0]!),
   ).rejects.toBeInstanceOf(PaymentPending);
-  expect(x.service.isPending('business')).toBe(true);
+  expect(x.service.isPending('eksper_pro_monthly')).toBe(true);
   x.request.mockResolvedValue({
     ...overview,
-    status: { ...overview.status, currentPlan: 'BUSINESS' },
+    status: { ...overview.status, currentPlan: 'PRO' },
   });
   await x.service.load();
-  expect(x.service.isPending('business')).toBe(false);
+  expect(x.service.isPending('eksper_pro_monthly')).toBe(false);
 });
 
 test('journal persistence failure occurs before a server intent or native payment', async () => {
@@ -377,7 +383,7 @@ test('journal persistence failure occurs before a server intent or native paymen
   expect(x.gateway.purchase).not.toHaveBeenCalled();
 });
 
-test('pending payments retain the same journal key after a workspace change', async () => {
+test('pending payments retain the same journal key after a new login', async () => {
   const x = await setup();
   (x.gateway.purchase as jest.Mock).mockRejectedValueOnce(new PaymentPending());
   await expect(x.service.purchaseCredit(product)).rejects.toBeInstanceOf(
@@ -388,18 +394,9 @@ test('pending payments retain the same journal key after a workspace change', as
     'new-token',
     {
       ...profile,
-      businessAccount: {
-        id: 12,
-        companyName: 'Other company',
-        role: 'OWNER',
-        sandbox: false,
-        workspaceAvailable: true,
-        workspaceAccessStatus: 'ACTIVE',
-      },
     },
     x.session.beginLogin(),
   );
-  expect(x.session.getSnapshot().workspace).toBe('BUSINESS');
   const next = new BillingService(
     { request: x.request } as unknown as Api,
     x.session,

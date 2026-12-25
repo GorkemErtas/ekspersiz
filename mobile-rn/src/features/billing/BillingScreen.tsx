@@ -1,9 +1,7 @@
 import { Linking, Platform, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { api, session, useSession } from '../../core/runtime';
 import { billingApi, refreshProfile } from '../../core/services';
 import { useResource, invalidate } from '../../core/queries';
-import { dateText, label, money } from '../../core/labels';
+import { money } from '../../core/labels';
 import { welcomeCredits } from '../../platform/native';
 import { AppText, Button, Card, Gap } from '../../design/components';
 import { Badge, Heading, Page, Select, StateView } from '../../design/layout';
@@ -40,15 +38,12 @@ export function savings(
     : null;
 }
 export default function BillingScreen() {
-  const router = useRouter(),
-    { profile, workspace } = useSession(),
-    action = useAction();
+  const action = useAction();
   const data = useResource('billing/store', () => billing.load()),
     credits = useResource('credits', billingApi.credits),
     [resource, setResource] = useState('ANALYSIS'),
     [notice, setNotice] = useState('');
-  const account =
-    workspace === 'BUSINESS' ? credits.data?.company : credits.data?.personal;
+  const account = credits.data?.personal;
   const packages = indexPackages(data.data?.packages ?? []),
     status = data.data?.overview.status;
   const refresh = async () => {
@@ -72,19 +67,6 @@ export default function BillingScreen() {
         throw error;
       }
     });
-  const continueBusiness = async () => {
-    await refreshProfile();
-    const current = session.getSnapshot().profile;
-    if (current?.subscriptionPlan !== 'BUSINESS')
-      throw new Error(
-        'Aktif Business aboneliği henüz sunucudan doğrulanmadı. Yeniden ödeme yapmadan kontrol edin.',
-      );
-    if (current.businessAccount?.workspaceAvailable) {
-      await session.select('BUSINESS', () =>
-        api.request('/workspace', { workspace: 'BUSINESS' }),
-      );
-    } else router.push('/business');
-  };
   const manage = async () => {
     const url =
       status?.managementUrl ??
@@ -136,11 +118,7 @@ export default function BillingScreen() {
             </Card>
           )}
           <Card>
-            <AppText variant="titleLarge">
-              {workspace === 'BUSINESS'
-                ? 'Şirket Bakiyesi'
-                : 'Kişisel Bakiyeniz'}
-            </AppText>
+            <AppText variant="titleLarge">Bakiyeniz</AppText>
             <Gap />
             {account ? (
               <>
@@ -202,26 +180,12 @@ export default function BillingScreen() {
               ? 'Ek slotlar kalıcıdır. Silinen aracın slotunu tekrar kullanabilirsiniz.'
               : 'Satın aldığınız krediler süresizdir. Her başarılı işlem 1 kredi kullanır.'}
           </AppText>
-          {account && !account.canPurchase && (
-            <AppText>
-              {account.owner
-                ? 'Şirket adına kredi alabilmek için Business aboneliğinizi yenileyin.'
-                : 'Şirket adına satın alımları yalnızca şirket sahibi yapabilir.'}
-            </AppText>
-          )}
           {credits.data?.products
-            .filter(
-              (product) =>
-                product.business === (workspace === 'BUSINESS') &&
-                product.resource === resource,
-            )
+            .filter((product) => product.resource === resource)
             .map((product) => {
               const price = packages.get(product.productId)?.storeProduct;
               const singleProduct = credits.data?.products.find(
-                (item) =>
-                  item.business === product.business &&
-                  item.resource === resource &&
-                  item.quantity === 1,
+                (item) => item.resource === resource && item.quantity === 1,
               );
               const saving = savings(
                 price,
@@ -291,89 +255,12 @@ export default function BillingScreen() {
                 </Card>
               );
             })}
-          {profile?.businessAccount?.role !== 'MEMBER' &&
-            data.data?.overview.plans
-              .filter((plan) => plan.plan === 'BUSINESS')
-              .map((plan) => {
-                const pkg = plan.packageIdentifier
-                  ? packages.get(plan.packageIdentifier)
-                  : undefined;
-                const active = status?.currentPlan === 'BUSINESS';
-                return (
-                  <Card key={plan.plan}>
-                    <AppText variant="headlineSmall">
-                      Business{status?.sandbox ? ' (Test aboneliği)' : ''}
-                    </AppText>
-                    <Gap />
-                    <AppText>{plan.description}</AppText>
-                    {plan.features.map((feature) => (
-                      <AppText key={feature}>• {feature}</AppText>
-                    ))}
-                    <Gap />
-                    <AppText variant="titleLarge">
-                      {pkg?.storeProduct.priceString ??
-                        `${money(plan.fallbackMonthlyPrice, plan.currency)} (referans fiyat)`}{' '}
-                      / ay
-                    </AppText>
-                    {active ? (
-                      <>
-                        <Gap />
-                        <Badge
-                          text={
-                            status.autoRenewing
-                              ? 'Aktif abonelik'
-                              : 'Dönem sonunda sona erer'
-                          }
-                        />
-                        <AppText>
-                          Dönem sonu: {dateText(status.currentPeriodEndsAt)}
-                        </AppText>
-                        <AppText>{label(status.status)}</AppText>
-                        <Button
-                          label="Business kurulumuna devam et"
-                          disabled={action.busy}
-                          onPress={() => void action.run(continueBusiness)}
-                        />
-                        <Button
-                          label="Aboneliği Yönet"
-                          variant="text"
-                          disabled={action.busy}
-                          onPress={() => void action.run(manage)}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <Gap />
-                        <Button
-                          label="Business’a Geç"
-                          disabled={
-                            action.busy || !pkg || !data.data?.configured
-                          }
-                          onPress={() =>
-                            perform(async () => {
-                              const verified = await billing.purchasePlan(plan);
-                              if (verified.status.currentPlan === 'BUSINESS') {
-                                await refreshProfile();
-                                await continueBusiness();
-                                return 'Business aboneliğiniz doğrulandı. Şirket kurulumuna devam edebilirsiniz.';
-                              }
-                              return 'Abonelik mağazada aktif olabilir; yeniden ödeme yapmadan sunucu onayını kontrol edin.';
-                            })
-                          }
-                        />
-                      </>
-                    )}
-                  </Card>
-                );
-              })}
-          {workspace === 'PERSONAL' && (
-            <Button
-              label="Başlangıç kredilerimi kontrol et"
-              variant="text"
-              disabled={action.busy}
-              onPress={() => perform(welcomeCredits)}
-            />
-          )}
+          <Button
+            label="Başlangıç kredilerimi kontrol et"
+            variant="text"
+            disabled={action.busy}
+            onPress={() => perform(welcomeCredits)}
+          />
           <Button
             label="Satın Almaları Geri Yükle"
             variant="outlined"
