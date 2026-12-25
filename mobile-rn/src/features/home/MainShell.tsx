@@ -14,7 +14,6 @@ import { useTheme } from '../../design/ThemeProvider';
 import { dimensions, motion, radius, spacing } from '../../design/tokens';
 import { assistantClearance, FloatingAssistant } from './FloatingAssistant';
 import HomeScreen from './HomeScreen';
-import WorkspaceSwitcher from './WorkspaceSwitcher';
 import VehicleListScreen from '../vehicle/VehicleListScreen';
 import HistoryScreen from '../inspection/HistoryScreen';
 import ProfileScreen from '../profile/ProfileScreen';
@@ -134,7 +133,6 @@ export default function MainShell() {
       edges={['top', 'bottom', 'left', 'right']}
       style={{ flex: 1 }}
     >
-      <WorkspaceSwitcher />
       <View
         style={{
           flex: 1,

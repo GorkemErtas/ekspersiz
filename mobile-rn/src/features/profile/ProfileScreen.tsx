@@ -92,29 +92,24 @@ export default function ProfileScreen({
 }: {
   embedded?: boolean;
 }) {
-  const { profile, workspace } = useSession(),
+  const { profile } = useSession(),
     router = useRouter(),
     { colors } = useTheme(),
     action = useAction(),
     credits = useResource('credits', billingApi.credits),
     billing = useResource('billing', billingApi.overview);
   if (!profile) return null;
-  const account =
-      workspace === 'BUSINESS' ? credits.data?.company : credits.data?.personal,
+  const account = credits.data?.personal,
     plan = billing.data?.status.currentPlan ?? profile.subscriptionPlan,
     planLabel =
-      plan === 'FREE'
-        ? 'Kredi hesabı'
-        : ['PLUS', 'PRO'].includes(plan)
-          ? 'Kredi hesabı · Önceki dönem hakları aktif'
-          : 'Business';
+      plan === 'FREE' ? 'Kredi hesabı' : `${plan} · Önceki dönem hakları aktif`;
   const parts = profile.fullName.trim().split(/\s+/),
     initials =
       `${parts[0]?.[0] ?? 'E'}${parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : ''}`.toLocaleUpperCase(
         'tr-TR',
       );
   const balance = account
-    ? `${workspace === 'BUSINESS' ? 'Şirket' : 'Kişisel'}: ${account.balances.ANALYSIS?.available ?? 0} analiz · ${account.balances.ASSISTANT?.available ?? 0} asistan\n${account.usedSlots} / ${account.totalSlots} araç slotu`
+    ? `${account.balances.ANALYSIS?.available ?? 0} analiz · ${account.balances.ASSISTANT?.available ?? 0} asistan\n${account.usedSlots} / ${account.totalSlots} araç slotu`
     : 'Analiz, asistan ve araç kapasitenizi yönetin.';
   return (
     <Page
@@ -182,15 +177,6 @@ export default function ProfileScreen({
               {planLabel}
             </AppText>
           </View>
-          {profile.businessAccount && (
-            <View style={{ padding: 8 }}>
-              <AppText variant="bodySmall">
-                {profile.businessAccount.role === 'OWNER'
-                  ? 'Şirket sahibi'
-                  : 'Şirket üyesi'}
-              </AppText>
-            </View>
-          )}
         </View>
       </View>
       <Card style={{ padding: 0 }}>
@@ -199,26 +185,6 @@ export default function ProfileScreen({
         <Row icon="email" title="E-posta" value={profile.email} />
         <Divider />
         <Row icon="premium" title="Abonelik durumu" value={planLabel} />
-        {profile.businessAccount && (
-          <>
-            <Divider />
-            <Row
-              icon="shield"
-              title="Şirket erişimi"
-              value={
-                profile.businessAccount.workspaceAvailable
-                  ? 'Şirket çalışma alanı aktif.'
-                  : 'Şirket erişimi aktif değil. Kişisel araçlarınız ve kredileriniz korunur.'
-              }
-            />
-            <Divider />
-            <Row
-              icon="business"
-              title="Şirket"
-              value={profile.businessAccount.companyName}
-            />
-          </>
-        )}
       </Card>
       <View style={{ marginTop: 5 }}>
         <Card style={{ padding: 0 }}>
@@ -227,25 +193,6 @@ export default function ProfileScreen({
             title="Krediler ve Paketler"
             value={balance}
             onPress={() => router.push('/billing')}
-          />
-          <Divider />
-          <Row
-            icon={profile.businessAccount ? 'business' : 'verifiedEmail'}
-            title={
-              profile.businessAccount
-                ? 'Şirket İşlemleri'
-                : plan === 'BUSINESS'
-                  ? 'Şirketini oluştur'
-                  : 'Şirket Daveti'
-            }
-            value={
-              profile.businessAccount
-                ? 'Çalışanları görüntüleyin, davet edin ve yönetin.'
-                : plan === 'BUSINESS'
-                  ? 'Şirket oluşturun veya bir şirket davetini kabul edin.'
-                  : 'E-postanıza gönderilen şirket davetini kabul edin.'
-            }
-            onPress={() => router.push('/business')}
           />
           <Divider />
           <Row

@@ -98,7 +98,6 @@ const glyphs = {
   dark: 0xf68c,
   light: 0xf852,
   logout: 0xf88b,
-  business: 0xf5f8,
   delete: 0xf696,
 } as const;
 export type IconName = keyof typeof glyphs;

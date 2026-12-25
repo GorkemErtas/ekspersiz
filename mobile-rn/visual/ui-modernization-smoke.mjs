@@ -467,7 +467,6 @@ async function smoke() {
     ['vehicle/tracking?vehicle=1&kind=maintenance', 'Bakım'],
     ['billing', 'Paket'],
     ['notifications', 'Bildirimler'],
-    ['business', 'Şirket Yönetimi'],
   ]) {
     route(routeName);
     await shot('screen-' + routeName.replaceAll(/[^a-z0-9]/gi, '-'), marker);
@@ -480,32 +479,14 @@ async function smoke() {
   await tap('Profil');
   await shot('profile', 'deniz@example.com');
 
-  for (const scenario of [
-    'empty',
-    'error',
-    'business-owner',
-    'business-member',
-  ]) {
+  for (const scenario of ['empty', 'error']) {
     await fixture('/__fixture/scenario', 'POST', { scenario });
     await restart();
     await home();
     await shot(
       'state-' + scenario,
-      scenario === 'empty'
-        ? 'Garajınız henüz boş'
-        : scenario === 'error'
-          ? 'Görsel test:'
-          : 'Hesap değiştir',
+      scenario === 'empty' ? 'Garajınız henüz boş' : 'Görsel test:',
     );
-    if (scenario.startsWith('business-')) {
-      await tap('Hesap değiştir');
-      await shot('workspace-' + scenario, 'Hesap Değiştir');
-      await tap('Kapat');
-      route('business');
-      await shot('business-' + scenario, 'Şirket Yönetimi');
-      if (scenario === 'business-member')
-        assert.ok(!(await ui()).includes('Davet Gönder'));
-    }
   }
   await fixture('/__fixture/scenario', 'POST', { scenario: 'default' });
   for (const name of [

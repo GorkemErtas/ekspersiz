@@ -43,9 +43,9 @@ export const steps = [
   {
     feature: 'credits',
     category: 'İHTİYACINA GÖRE KULLAN',
-    title: 'Kredilerin sende.\nEkibin de yanında.',
+    title: 'Kredilerini ve\npaketlerini yönet.',
     description:
-      'Analiz ve asistan için ayrı kredi bakiyelerini, paketleri ve araç kapasiteni yönet. Ana ekrandan kişisel ve şirket alanın arasında geç; her alan kendi araçlarını ve kredilerini kullansın.',
-    hint: 'Ana ekran → Hesap değiştir · Profil → Krediler ve Paketler',
+      'Analiz ve asistan için ayrı kredi bakiyelerini takip et. İhtiyacına göre kredi paketi veya ek araç slotu al.',
+    hint: 'Profil → Krediler ve Paketler',
   },
 ];

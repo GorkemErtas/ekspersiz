@@ -3,8 +3,7 @@
     "id": 7,
     "fullName": "Deniz Yılmaz",
     "email": "deniz@example.com",
-    "subscriptionPlan": "FREE",
-    "businessAccount": null
+    "subscriptionPlan": "FREE"
   },
   "vehicle": {
     "id": 1,
@@ -106,27 +105,11 @@
       "sandbox": false,
       "verificationStatus": "NOT_CONFIGURED"
     },
-    "plans": [
-      {
-        "plan": "BUSINESS",
-        "title": "Business",
-        "description": "Şirketinizin araçlarını ve ekip üyelerini birlikte yönetin.",
-        "productId": "business_monthly",
-        "packageIdentifier": "business_monthly",
-        "fallbackMonthlyPrice": 999,
-        "currency": "TRY",
-        "highlighted": true,
-        "features": [
-          "Ortak şirket çalışma alanı",
-          "Ekip üyeleri ve şirket araçları"
-        ]
-      }
-    ]
+    "plans": []
   },
   "credits": {
     "personal": {
       "canPurchase": true,
-      "owner": true,
       "usedSlots": 1,
       "totalSlots": 3,
       "balances": {
@@ -134,27 +117,23 @@
         "ASSISTANT": { "available": 10, "periodic": 0 }
       }
     },
-    "company": null,
     "products": [
       {
         "productId": "analysis_10",
         "resource": "ANALYSIS",
         "quantity": 10,
-        "business": false,
         "referencePrice": 250
       },
       {
         "productId": "assistant_20",
         "resource": "ASSISTANT",
         "quantity": 20,
-        "business": false,
         "referencePrice": 100
       },
       {
         "productId": "vehicle_slot_1",
         "resource": "SLOT",
         "quantity": 1,
-        "business": false,
         "referencePrice": 50
       }
     ]

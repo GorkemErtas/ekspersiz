@@ -34,7 +34,6 @@ export default function ProtectedLayout() {
           'vehicles',
           'inspection',
           'assistant/entitlement',
-          'business/members',
         );
         if (!billing.isBusy) void invalidate('billing/store');
       }

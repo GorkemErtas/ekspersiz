@@ -3,7 +3,6 @@ import { TouchSurface } from '../../design/TouchSurface';
 import { FlatList, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { inspections } from '../../core/services';
-import { useSession } from '../../core/runtime';
 import { useResource } from '../../core/queries';
 import { label } from '../../core/labels';
 import { AppText, Card, Icon } from '../../design/components';
@@ -16,7 +15,6 @@ export default function HistoryScreen({
 }) {
   const router = useRouter(),
     data = useResource('inspections', inspections.list),
-    { profile, workspace } = useSession(),
     { colors } = useTheme(),
     items = data.data
       ?.filter((item) => item.status === 'COMPLETED')
@@ -51,18 +49,15 @@ export default function HistoryScreen({
             items?.length ? (
               <View style={{ marginBottom: 4 }}>
                 <AppText variant="headlineSmall" style={{ fontWeight: '900' }}>
-                  {workspace === 'BUSINESS'
-                    ? `${profile?.businessAccount?.companyName} analizleri`
-                    : 'Analiz geçmişiniz'}
+                  Analiz geçmişiniz
                 </AppText>
                 <View style={{ height: 7 }} />
                 <AppText
                   variant="bodyLarge"
                   style={{ color: colors.secondaryText, lineHeight: 23.2 }}
                 >
-                  {workspace === 'BUSINESS'
-                    ? 'Tüm şirket üyelerinin tamamladığı ortak analizleri ve AI raporlarını inceleyin. Analizler ortak kredi bakiyesinden kullanılır.'
-                    : 'Tamamlanan araç hasar analizlerinizi ve AI raporlarınızı inceleyin.'}
+                  Tamamlanan araç hasar analizlerinizi ve AI raporlarınızı
+                  inceleyin.
                 </AppText>
                 <View style={{ height: 18 }} />
                 <View

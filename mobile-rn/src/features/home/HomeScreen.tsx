@@ -5,15 +5,8 @@ import { useRouter } from 'expo-router';
 import { useSession } from '../../core/runtime';
 import { inspections, notifications, vehicles } from '../../core/services';
 import { useResource } from '../../core/queries';
-import { AppText, Card, Gap, Icon, IconButton } from '../../design/components';
-import {
-  Badge,
-  Columns,
-  Page,
-  Section,
-  StateView,
-  Tile,
-} from '../../design/layout';
+import { AppText, Gap, IconButton } from '../../design/components';
+import { Columns, Page, Section, StateView, Tile } from '../../design/layout';
 import { useTheme } from '../../design/ThemeProvider';
 import { spacing } from '../../design/tokens';
 import { TouchSurface } from '../../design/TouchSurface';
@@ -35,7 +28,7 @@ export default function HomeScreen({
   onProfile: () => void;
   contentBottom?: number;
 }) {
-  const { profile, workspace } = useSession(),
+  const { profile } = useSession(),
     router = useRouter(),
     { colors, mode, toggle } = useTheme(),
     [choosing, setChoosing] = useState(false);
@@ -179,36 +172,6 @@ export default function HomeScreen({
           </View>
         </View>
       </View>
-      {workspace === 'BUSINESS' && profile?.businessAccount && (
-        <Card>
-          <View
-            style={{
-              flexDirection: 'row',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 12,
-            }}
-          >
-            <Icon name="business" color={colors.primary} size={28} />
-            <View style={{ flex: 1 }}>
-              <AppText variant="titleMedium" style={{ fontWeight: '900' }}>
-                {profile.businessAccount.companyName}
-              </AppText>
-              <AppText variant="bodySmall">
-                Şirketin ortak araçları ve analiz geçmişi gösteriliyor.
-              </AppText>
-            </View>
-            <Badge
-              text={
-                profile.businessAccount.role === 'OWNER'
-                  ? 'Şirket sahibi'
-                  : 'Üye'
-              }
-              compact
-            />
-          </View>
-        </Card>
-      )}
       <AnalysisHero onPress={() => router.push('/inspection/new')} />
       {overview.data && (
         <TrackingPeek
@@ -226,12 +189,8 @@ export default function HomeScreen({
         first={
           <>
             <Section
-              title={
-                workspace === 'BUSINESS' ? 'Şirketin Ana Aracı' : 'Ana Araç'
-              }
-              action={
-                workspace === 'BUSINESS' ? 'Şirket Araçları' : 'Araçlarım'
-              }
+              title="Ana Araç"
+              action="Araçlarım"
               onPress={() =>
                 garage.data && garage.data.length > 1
                   ? setChoosing(true)
@@ -262,13 +221,7 @@ export default function HomeScreen({
         }
         second={
           <>
-            <Section
-              title={
-                workspace === 'BUSINESS' ? 'Şirketin Son Analizi' : 'Son Analiz'
-              }
-              action="Geçmiş"
-              onPress={onHistory}
-            />
+            <Section title="Son Analiz" action="Geçmiş" onPress={onHistory} />
             <Gap />
             {history.isPending || history.error ? (
               <StateView

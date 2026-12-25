@@ -8,7 +8,6 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
   useFocusEffect: jest.fn(),
 }));
-jest.mock('./WorkspaceSwitcher', () => () => null);
 jest.mock('./HomeScreen', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { TextInput, View } =

@@ -25,12 +25,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost'),
       path = url.pathname.replace(/^\/api\/v1/, ''),
-      method = req.method,
-      workspace = req.headers['x-workspace'] ?? 'PERSONAL';
+      method = req.method;
     const reply = (body, status = 200) => {
       res.writeHead(status, {
         'Content-Type': 'application/json',
-        'X-Workspace': workspace,
       });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
@@ -46,38 +44,18 @@ const server = http.createServer(async (req, res) => {
     }
     const bytes = Buffer.concat(chunks);
     const json = () => (bytes.length ? JSON.parse(bytes.toString('utf8')) : {});
-    events.push({ method, path, workspace });
+    events.push({ method, path });
     if (path === '/__fixture/events') return reply(events);
     if (path === '/__fixture')
       return reply({ testOnly: true, transport: 'ekspersiz-visual-fixtures' });
     if (path === '/__fixture/scenario' && method === 'POST') {
       const next = json().scenario;
-      if (
-        ![
-          'default',
-          'empty',
-          'error',
-          'business-owner',
-          'business-member',
-        ].includes(next)
-      )
+      if (!['default', 'empty', 'error'].includes(next))
         return reply({ message: 'Unknown test scenario' }, 400);
       scenario = next;
       profile = clone(initial.profile);
       garage = scenario === 'empty' ? [] : [clone(initial.vehicle)];
       history = scenario === 'empty' ? [] : [clone(initial.inspection)];
-      if (scenario.startsWith('business-')) {
-        profile.subscriptionPlan = 'BUSINESS';
-        profile.businessAccount = {
-          id: 12,
-          companyName:
-            'EksperSiz Örnek Otomotiv Bakım ve Filo Yönetimi Şirketi',
-          role: scenario === 'business-owner' ? 'OWNER' : 'MEMBER',
-          workspaceAvailable: true,
-          workspaceAccessStatus: 'ACTIVE',
-          sandbox: true,
-        };
-      }
       return reply({ testOnly: true, scenario });
     }
     if (path === '/app/version') return reply({ minimumAndroidBuild: 1 });
@@ -97,13 +75,6 @@ const server = http.createServer(async (req, res) => {
         503,
       );
     if (path === '/auth/me') return reply(profile);
-    if (path === '/workspace')
-      return reply({
-        type: workspace,
-        userId: profile.id,
-        businessId:
-          workspace === 'BUSINESS' ? profile.businessAccount?.id : null,
-      });
     if (path === '/vehicles' && method === 'GET') return reply(garage);
     if (path === '/vehicles' && method === 'POST') {
       const body = json();
@@ -229,7 +200,6 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
           'Content-Type': uploads.has(id) ? 'image/jpeg' : 'image/png',
           'Content-Length': image.length,
-          'X-Workspace': workspace,
         });
         return res.end(image);
       }
@@ -345,31 +315,8 @@ const server = http.createServer(async (req, res) => {
       return reply(initial.billing);
     if (path === '/credits') {
       const credits = clone(initial.credits);
-      if (scenario.startsWith('business-'))
-        credits.company = {
-          ...clone(credits.personal),
-          totalSlots: 10,
-          owner: scenario === 'business-owner',
-        };
       return reply(credits);
     }
-    if (path === '/business-members')
-      return reply([
-        {
-          id: 1,
-          userId: 7,
-          fullName: 'Deniz Yılmaz',
-          email: 'deniz@example.com',
-          role: 'OWNER',
-        },
-        {
-          id: 2,
-          userId: 8,
-          fullName: 'Örnek Uzun İsimli Ekip Üyesi',
-          email: 'uzun.isimli.ornek.ekip.uyesi@example.com',
-          role: 'MEMBER',
-        },
-      ]);
     if (path === '/ai-assistant/entitlement') return reply(initial.assistant);
     if (path === '/ai-assistant/chat')
       return reply({

@@ -4,7 +4,6 @@ import { Alert, FlatList, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { billingApi, vehicles } from '../../core/services';
 import { useResource, invalidate } from '../../core/queries';
-import { useSession } from '../../core/runtime';
 import type { Vehicle } from '../../core/models';
 import { number } from '../../core/labels';
 import {
@@ -70,14 +69,12 @@ export default function VehicleListScreen({
   const router = useRouter(),
     [searching, setSearching] = useState(false),
     [search, setSearch] = useState(''),
-    { profile, workspace } = useSession(),
     { colors } = useTheme(),
     action = useAction(),
     [menu, setMenu] = useState<Vehicle | null>(null);
   const data = useResource('vehicles', vehicles.list),
     credits = useResource('credits', billingApi.credits),
-    account =
-      workspace === 'BUSINESS' ? credits.data?.company : credits.data?.personal;
+    account = credits.data?.personal;
   const remove = (vehicle: Vehicle) =>
     Alert.alert(
       'Araç garajdan kaldırılsın mı?',
@@ -97,7 +94,7 @@ export default function VehicleListScreen({
     );
   return (
     <Page
-      title={workspace === 'BUSINESS' ? 'Şirket Araçları' : 'Araçlarım'}
+      title="Araçlarım"
       back={!embedded}
       embedded={embedded}
       scroll={false}
@@ -156,18 +153,15 @@ export default function VehicleListScreen({
                     variant="headlineSmall"
                     style={{ fontWeight: '900' }}
                   >
-                    {workspace === 'BUSINESS'
-                      ? profile?.businessAccount?.companyName
-                      : 'Garajınız'}
+                    Garajınız
                   </AppText>
                   <View style={{ height: spacing.s }} />
                   <AppText
                     variant="bodyLarge"
                     style={{ lineHeight: 23.2, color: colors.secondaryText }}
                   >
-                    {workspace === 'BUSINESS'
-                      ? 'Şirket üyelerinin ortak kullandığı araçları buradan yönetebilirsiniz. Business 10 ortak slot içerir; ek slotlar kalıcıdır.'
-                      : 'Kayıtlı araçlarınızı buradan görüntüleyebilir, düzenleyebilir ve yönetebilirsiniz.'}
+                    Kayıtlı araçlarınızı buradan görüntüleyebilir,
+                    düzenleyebilir ve yönetebilirsiniz.
                   </AppText>
                   <View style={{ height: 20 }} />
                   <View style={{ alignSelf: 'flex-start' }}>
@@ -189,9 +183,7 @@ export default function VehicleListScreen({
                 empty={
                   search.trim()
                     ? 'Aramanıza uygun araç bulunamadı.'
-                    : workspace === 'BUSINESS'
-                      ? 'Şirket filosu henüz boş. İlk şirket aracını ekleyin.'
-                      : 'Garajınız henüz boş. AI destekli hasar analizi başlatmak için önce aracınızı kaydedin.'
+                    : 'Garajınız henüz boş. AI destekli hasar analizi başlatmak için önce aracınızı kaydedin.'
                 }
               />
             }

@@ -98,7 +98,7 @@ test('a status poll that finishes before the initial GET prevents a stale initia
   await flush();
   expect(mockAnalyze).not.toHaveBeenCalled();
 });
-test('a late response after a workspace change is never published to the new query cache', async () => {
+test('a late response after a session change is never published to the new query cache', async () => {
   let respond!: (value: Inspection) => void;
   mockAnalyze.mockImplementation(
     () =>
