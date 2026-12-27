@@ -4,9 +4,9 @@
 
 Rehber `mobile/lib/features/onboarding` altında bağımsız bir Flutter özelliğidir.
 Altı adım; karşılama, iki fotoğrafla AI analizi, rapor/geçmiş, araç ve bakım
-takibi, AI Asistan/yakındaki servisler, kredi/kurumsal kullanım sırasını izler.
+takibi, AI Asistan/yakındaki servisler, kredi kullanımı sırasını izler.
 İçerik gerçek ekranlara dayanır; ücretsiz/sınırsız kullanım, kesin hasar tespiti,
-sabit fiyat veya her hesapta kurumsal yetki vaat etmez. Servis keşfi analiz
+sabit fiyat veya sınırsız kullanım vaat etmez. Servis keşfi analiz
 sonucuna bağlıdır; araç kapasitesi ve ayrı kredi bakiyeleri mevcut sistemdedir.
 
 ## Açılış ve navigasyon

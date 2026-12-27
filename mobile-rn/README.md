@@ -1,6 +1,6 @@
 # EksperSiz — React Native geliştirme ve test
 
-Etkin mobil istemci bu dizindeki React Native/Expo uygulamasıdır. Eski Flutter kaynak kodu projeden kaldırılmıştır. React Native/Expo uygulaması geliştirme, build ve CI süreçlerinde tamamen bağımsızdır. Ana kabuk, araç/bakım/hatırlatıcı yönetimi, iki fotoğrafla analiz, rapor/tutanak PDF’leri, asistan, Business, bildirim ve mağaza akışları gerçek API/native SDK bağlantılarıyla uygulanmıştır. Doğrulananlarla harici ortam gerektiren kontrolleri [migration durumunda](../docs/migration/FLUTTER_TO_REACT_NATIVE.md) ayrı okuyun. Varsayılan kimlik `.dev` olarak kalır; Android production derlemesi doğrulanmış girdiler ve mevcut upload key ile [release akışından](../docs/production/ANDROID_RELEASE.md) yapılır. Eksik girdilerde production açık hatayla durur.
+Etkin mobil istemci bu dizindeki React Native/Expo uygulamasıdır. Eski Flutter kaynak kodu projeden kaldırılmıştır. React Native/Expo uygulaması geliştirme, build ve CI süreçlerinde tamamen bağımsızdır. Ana kabuk, araç/bakım/hatırlatıcı yönetimi, iki fotoğrafla analiz, rapor/tutanak PDF’leri, asistan, bildirim ve mağaza akışları gerçek API/native SDK bağlantılarıyla uygulanmıştır. Doğrulananlarla harici ortam gerektiren kontrolleri [migration durumunda](../docs/migration/FLUTTER_TO_REACT_NATIVE.md) ayrı okuyun. Varsayılan kimlik `.dev` olarak kalır; Android production derlemesi doğrulanmış girdiler ve mevcut upload key ile [release akışından](../docs/production/ANDROID_RELEASE.md) yapılır. Eksik girdilerde production açık hatayla durur.
 
 Güncel yayın engelleri, hardening düzeltmeleri, CI kontrolleri ve manuel kabul matrisi: [Production readiness audit](../docs/production/READINESS_AUDIT.md).
 
@@ -87,7 +87,7 @@ Boş bırakılan servisler başarılıymış gibi davranmaz; ilgili özellik hat
 
 `secrets/` ve `.env.local` git dışında kalır. `EXPO_PUBLIC_*` değerleri uygulamaya gömülür; backend servis hesabı, model sağlayıcı anahtarı veya RevenueCat secret key bu değişkenlere konulmaz. RevenueCat public SDK key biçimi build sırasında denetlenir. Production Firebase dosyasını `.dev` kimliği için yeniden kullanmayın.
 
-Mağaza testini Play Internal Testing / StoreKit sandbox ve test kullanıcılarıyla yapın. Mağaza ödemesi tek başına kredi/Business erişimi vermez: sunucu sync ve transaction confirmation gerekir. Yanıtı kaybolan kredi alımı şifreli bekleyen işlem kaydından uzlaştırılır; aynı SKU yeniden tahsil edilmez. Kesin sonucu bilinmeyen işlemde mağaza/RevenueCat/backend işlem kaydı kontrol edilmeden yerel kaydı silmeyin.
+Mağaza testini Play Internal Testing / StoreKit sandbox ve test kullanıcılarıyla yapın. Mağaza ödemesi tek başına kredi vermez: sunucu sync ve transaction confirmation gerekir. Yanıtı kaybolan kredi alımı şifreli bekleyen işlem kaydından uzlaştırılır; aynı SKU yeniden tahsil edilmez. Kesin sonucu bilinmeyen işlemde mağaza/RevenueCat/backend işlem kaydı kontrol edilmeden yerel kaydı silmeyin.
 
 ## iOS
 
@@ -119,7 +119,7 @@ npx expo export --platform android --output-dir dist/android
 npx expo export --platform ios --output-dir dist/ios
 ```
 
-Testler oturum/çalışma alanı yarışlarını, özel medya sınırlarını, tek ödeme/uzlaştırmayı, asistan request ID’sini, GPS temizliğini, tracking payload’larını ve gerçek Türkçe fontlarla PDF sayfalamayı kapsar. `npm run audit:ci` politikası ve güncel bulgular [son temizlik kaydında](../docs/migration/FLUTTER_CLEANUP.md) listelenir; tüm güvenlik kontrollerinin geçtiği varsayılmamalıdır.
+Testler oturum değişikliği yarışlarını, özel medya sınırlarını, tek ödeme/uzlaştırmayı, asistan request ID’sini, GPS temizliğini, tracking payload’larını ve gerçek Türkçe fontlarla PDF sayfalamayı kapsar. `npm run audit:ci` politikası ve güncel bulgular [son temizlik kaydında](../docs/migration/FLUTTER_CLEANUP.md) listelenir; tüm güvenlik kontrollerinin geçtiği varsayılmamalıdır.
 
 Emülatöre uygun tek mimarili native derleme:
 
@@ -170,4 +170,4 @@ npm run visual:android:smoke
 
 ## Cihazda elle tamamlanacak testler
 
-Giriş/kayıt/doğrulama/şifre yenileme; araç oluştur–düzenle–ana araç seç–kaldır; bakım/hatırlatıcı CRUD; konum izni reddet/izin ver; farklı iki fotoğraf–analiz–ek fotoğraf–rapor; taslak–kesinleştir–PDF paylaş; asistan araç/genel bağlam, sesli giriş, iptal ve aynı isteği yeniden kontrol et; OWNER/MEMBER, davet/katıl/üyeyi kaldır, Business erişim süresi dolması; mağaza iptal/bekleyen/restore/yenileme; FCM foreground/background/terminated ve hesap değişimi; geniş ekran/yazı büyütme/tema/ekran okuyucu senaryolarını gerçek staging servisleriyle kontrol edin. Özellikle ücretli işlemleri fixture başarısıyla kabul etmeyin.
+Giriş/kayıt/doğrulama/şifre yenileme; araç oluştur–düzenle–ana araç seç–kaldır; bakım/hatırlatıcı CRUD; konum izni reddet/izin ver; farklı iki fotoğraf–analiz–ek fotoğraf–rapor; taslak–kesinleştir–PDF paylaş; asistan araç/genel bağlam, sesli giriş, iptal ve aynı isteği yeniden kontrol et; iki farklı kullanıcıyla kayıtların ve özel dosyaların yalıtımı; mağaza iptal/bekleyen/restore/yenileme; FCM foreground/background/terminated ve hesap değişimi; geniş ekran/yazı büyütme/tema/ekran okuyucu senaryolarını gerçek staging servisleriyle kontrol edin. Özellikle ücretli işlemleri fixture başarısıyla kabul etmeyin.

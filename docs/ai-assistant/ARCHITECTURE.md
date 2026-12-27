@@ -11,16 +11,16 @@
 ## Gerçek istek akışı
 
 1. React Native `AssistantScreen` soruyu, en fazla sınırlı sohbet geçmişini ve isteğe bağlı seçili araç kimliğini Spring Boot'a gönderir.
-2. `AiAssistantChatService` erişimi ve kotayı kontrol eder; seçili araç bilgisini kullanıcı yetkisiyle doğrular.
+2. `AiAssistantChatService` yetkiyi ve varsa seçili aracın sahipliğini doğrular. İlk model çağrısından önce `ASSISTANT` kredisi ayırır. Aynı istek kimliği ve içerikle tamamlanan sorgu kayıtlı yanıtı döndürür.
 3. FastAPI `/api/v1/assistant/plan`, `SemanticDomainClassifier` üzerinden **Gemini `gemini-3.5-flash-lite`** ile anlamsal kapsam, niyet ve bilgi kaynağı seçimi yapar. Bu aşama da bir LLM API çağrısıdır; sıfır maliyetli değildir.
 4. Kapsam dışı sorular için sabit ret mesajı verilir; **ana yanıt üretimi çalıştırılmaz**. Tekrarlanan kapsam dışı istekler 24 saatlik geçici kilide yol açabilir.
 5. Eksik kritik bilgi varsa kısa açıklama istenir; yanıt hakkı tüketilmez.
 6. Kaynak rotası:
    - `APP_KNOWLEDGE`: EksperSiz'e özel küratörlü dokümanlarda **RAG/pgvector**; yeterli kanıt yoksa cevap uydurulmaz.
-   - `PUBLIC_WEB`: Kamuya açık otomotiv bilgisi; Spring Boot'ta Gemini **Google Search grounding** aracı kullanılabilir. Özellikle kesin teknik özelliklerde kaynak doğrulaması istenir.
+   - `PUBLIC_WEB` için sınıflandırıcı genel soruyu bağlamdan çıkarır. Spring Boot yaygın özel tanımlayıcıları reddeder. Aramaya sohbet geçmişi, özel kayıtlar ve araç nesnesi eklenmez. Google Search kaynağı bulunmayan üretim başarısız sayılır.
    - `USER_DATA`: Yalnızca yetkili Spring Boot araçlarıyla kullanıcının kayıtlı verileri; web/RAG üzerinden özel veri aranmaz.
 7. Backend, planın kaynak/araç kombinasyonunu doğrular. Kullanıcı verisi için izin verilen araçlar: `getMyVehicles`, `getUpcomingReminders`, `getDamageHistory`.
-8. Yanıt öncesi sunucuda günlük kota **rezervasyonu** yapılır; Gemini yanıtı başarılıysa kullanım işlenir, hata olursa rezervasyon serbest bırakılır.
+8. Başarılı üretimde yanıt kaydedilir ve kredi tüketilir. Açıklama, ret ve hata durumunda rezervasyon serbest bırakılır.
 9. React Native yanıtı, varsa kaynakları ve güncel kalan kullanım hakkını gösterir.
 
 ## RAG bileşenleri
@@ -36,20 +36,12 @@
 
 `VEHICLE_GENERAL`, `INSPECTION`, `MAINTENANCE`, `DRIVING_USAGE`, `SAFETY`, `VEHICLE_SPEC`, `USER_VEHICLE`, `DAMAGE_HISTORY`, `REMINDER`, `APP_HELP`, `OUT_OF_SCOPE`.
 
-## Plan ve kota
+## Kredi ve bağlam
 
-| Plan | AI Asistan başarılı yanıt hakkı |
-| --- | --- |
-| FREE | Ayda 3 |
-| PLUS | Günde 3 |
-| PRO | Günde 5 |
-| BUSINESS | Şirket genelinde günde 10 |
-
-- FREE kullanıcılar deneme aktivasyonu gerektirmeden takvim ayı başına 3 başarılı yanıt gönderebilir. Ücretsiz plan, Plus aboneliği veya deneme durumu oluşturmaz.
-- Aktif ücretli plan veya henüz dolmamış abonelik dönemi sunucuda etkin plan olarak değerlendirilir.
-- Başarılı yanıtlar kota tüketir; kapsam dışı, açıklama isteyen ve başarısız istekler tüketmez.
-- Free aylık kota, tamamlanmış ve aktif rezerve sorularla ayrı sayılır; ücretli planların günlük kota kayıtlarından etkilenmez. Eşzamanlı Free rezervasyonları kullanıcı satırı kilidiyle korunur; üç kapsam dışı denemeden sonra 24 saatlik kilit mantığı bulunur.
-- Asistan kotası ile aylık hasar analizi kotası ayrı sayaçlardır.
+Aktif yol bireysel cüzdandaki asistan kredisini kullanır. Kalıcı ve dönemlik
+bakiyeler ile hasar analizi kredileri [kredi sisteminde](../billing/CREDIT_SYSTEM.md) açıklanır.
+Sınıflandırıcı sınırlı geçmişle takip sorularını yorumlar. Birbirinden bağımsız
+kaynaklar gerektiren isteklerde soru netleştirilir. Geçersiz plan erişim vermez.
 
 ## Güvenlik, maliyet ve doğruluk
 

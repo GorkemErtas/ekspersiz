@@ -17,15 +17,7 @@ Birim fiyatı, yuvarlanmış toplam / adet olarak gösterilir.
 | 20 | %20 | 639,84 | 31,99 | 159,96 | 159,84 | 7,99 | 39,96 |
 | 50 | %25 | 1.499,63 | 29,99 | 499,87 | 374,63 | 7,49 | 124,87 |
 
-Business: **4.999,99 TL / ay**, şirket genelinde 10 aktif araç kapasitesi,
-her gerçek abonelik döneminde 100 analiz + 200 asistan kredisi.
-100 × 39,99 + 200 × 9,99 = 5.997,00 TL tekli kredi değeri;
-Business farkı 997,01 TL (%16,63). Bu, **tekli alımlarla karşılaştırmadır**.
-İndirimli 50'li paketlerle aynı kredi miktarı 4.497,78 TL olur; Business ayrıca
-şirket yönetimini ve ortak araç kapasitesini içerir. En ucuz kredi paketi olduğu
-iddia edilmez. Kalıcı slotların değeri her ay tekrar tasarruf olarak yazılmaz.
-
-Backend fiyatları referanstır. Flutter tahsilat fiyatını RevenueCat StoreProduct
+Backend fiyatları referanstır. Mobil istemci tahsilat fiyatını RevenueCat StoreProduct
 üzerinden alır. Tasarruf, aynı para birimindeki gerçek paket ve tekli ürün
 fiyatlarından hesaplanır. Eksik/farklı para birimli ürünlerde tasarruf gösterilmez.
 Mağazada olmayan ürünün referans fiyatı etiketlenir ve satın alma kapalıdır.
@@ -34,20 +26,18 @@ Mağazada olmayan ürünün referans fiyatı etiketlenir ve satın alma kapalıd
 
 Merkezi katalog: `service/billing/CreditCatalog.java`.
 
-| Tür | Kişisel ürün ID / RevenueCat package ID | Şirket ürün ID / package ID |
-|---|---|---|
-| Analiz | `eksper_analysis_{1,5,10,20,50}` | `eksper_analysis_{1,5,10,20,50}_business` |
-| Asistan | `eksper_assistant_{1,5,10,20,50}` | `eksper_assistant_{1,5,10,20,50}_business` |
-| Kalıcı slot | `eksper_slot_1` | `eksper_slot_1_business` |
-| Business aboneliği | `eksper_business_monthly`, package `business_monthly` | Aynı mevcut ürün |
+| Tür | Ürün ID / RevenueCat package ID |
+|---|---|
+| Analiz | `eksper_analysis_{1,5,10,20,50}` |
+| Asistan | `eksper_assistant_{1,5,10,20,50}` |
+| Kalıcı slot | `eksper_slot_1` |
 
-İlk üç satır toplam **22 tekrar satın alınabilir consumable** üründür. Google
+Toplam **11 tekrar satın alınabilir consumable** ürün vardır. Google
 Play Console'da TRY fiyatlarını yukarıdaki tabloya göre yapılandırın. RevenueCat
 `credits_v1` offering içindeki custom package ID, consumable store product ID ile
-aynı olmalıdır. Yeni Flutter sürümü `credits_v1` offering'ini doğrudan okur;
+aynı olmalıdır. React Native istemcisi `credits_v1` offering'ini doğrudan okur;
 mevcut canlı sürüm için RevenueCat current/default offering'ini geçiş sırasında
-değiştirmeyin. `credits_v1` içinde `business_monthly` paketi de bulunmalıdır. Consumable ürünlere kalıcı subscription entitlement bağlamayın.
-Business mevcut aylık ürününde kalır; onaylanan aylık fiyatı **4.999,99 TL** olarak Play Console'da yapılandırılmalıdır. Kodda ve belgelerdeki bu rakam mağazadaki mevcut fiyatı kendiliğinden değiştirmez.
+değiştirmeyin. Consumable ürünlere kalıcı subscription entitlement bağlamayın.
 
 ### Google Play Console 2026 — yeni tek seferlik ürün oluşturma
 
@@ -57,7 +47,7 @@ Business mevcut aylık ürününde kalır; onaylanan aylık fiyatı **4.999,99 T
 4. **Satın alma seçeneği** oluştururken örnek seçenek kimliği `buy`; satın alma türü **Satın alma (Buy)** olmalı, **Kiralama (Rent)** seçilmemeli. Tekli SKU zaten adet kadar kredi verir: "Miktarlar ve sınırlar" üzerinden ayrıca çoklu adet satışı açılmaz.
 5. Bölge Türkiye, para birimi TRY; ürünün tablodaki ilgili **toplam fiyatı** girilir. Fiyatı ve bölgesel kullanılabilirliği gözden geçirip satın alma seçeneğini etkinleştirin.
 6. RevenueCat ürün kataloğuna **store product ID** üzerinden içeri aktarın; current offering'e **custom package ID = aynı tam SKU** olacak şekilde ekleyin. Tüketilebilir paketlere subscription/lifetime entitlement bağlamayın.
-7. Bütün SKU'lar hazır olsa bile gerçek kullanıcıların yeni satın alma ekranına ulaşabilmesi için backend V14, webhook ve mobil sürümün birlikte doğrulanması gerekir; ürünleri kurmak tek başına krediyi teslim etmez.
+7. Bütün SKU'lar hazır olsa bile gerçek kullanıcıların yeni satın alma ekranına ulaşabilmesi için güncel backend, webhook ve mobil sürümün birlikte doğrulanması gerekir; ürünleri kurmak tek başına krediyi teslim etmez.
 
 Yeni modelde **ürün kimliği**, **satın alma seçeneği kimliği** ve **RevenueCat package kimliği** ayrı kavramlardır; uygulamanın beklediği ilk ve üçüncü kimlik yukarıdaki SKU'dur.
 
@@ -65,21 +55,18 @@ Mevcut aboneler için mağazanın fiyat değişikliği/onay sürecini ayrıca y�
 
 RevenueCat custom App User ID backend'in kalıcı `billing_customer_id` UUID'sidir;
 e-posta veya cihaz ID'si değildir. Restore davranışını **Keep with original App
-User ID** olarak ayarlayın. Şirket alımlarının ayrı SKU'ları, kişisel/şirket hedefi
-karışmasını önler. Satın alma öncesi backend 30 günlük hesap bağlama kaydı açar. Bu süre, Google Play'de beklemeye alınan ve daha sonra kesinleşen satın alımların hak kaybı olmadan eşleştirilmesi içindir.
+User ID** olarak ayarlayın.
+Satın alma öncesi backend 30 günlük hesap bağlama kaydı açar. Gecikmiş Play ödemeleri bu kayıtla eşleştirilir.
 Doğrulanmış satın alma zamanının bu pencereye düşmesi gerekir; pencere dışında
 kalan/geçmiş niyeti bulunmayan alımlar otomatik kredi üretmez ve destek incelemesi
 gerektirir. Bekleyen ödemenin kaç gün sonra tamamlandığını ve provider purchase
 timestamp davranışını lisans test hesabıyla doğrulayın.
 
 Sunucu ortamı: mevcut `REVENUECAT_SECRET_API_KEY`, `REVENUECAT_WEBHOOK_AUTHORIZATION`
-ve varsa webhook imza ayarı. Mobil derlemede `REVENUECAT_ANDROID_PUBLIC_KEY`.
-Secret anahtarları Flutter'a koymayın. Satın alma kaynak ortamını kalıcı olarak
-ayırın. Üretim backend'inde sunucu izin listesindeki kişisel sandbox kredi
-testleri ve izole sandbox Business şirketleri desteklenir. Sandbox şirket
-consumable alımları kapalıdır; Business test bütçesi yenilemeyle artmaz.
-Kurulum: [Sandbox kredi testleri](SANDBOX_CREDIT_PURCHASES.md),
-[Business test politikası](PRODUCTION_BUSINESS_SANDBOX.md).
+ve varsa webhook imza ayarı. Mobil derlemede `EXPO_PUBLIC_REVENUECAT_ANDROID_PUBLIC_KEY`
+veya `EXPO_PUBLIC_REVENUECAT_IOS_PUBLIC_KEY` kullanılır. Gizli anahtarlar sunucuda kalır.
+Yalnızca izin listesindeki kişisel sandbox kredi alımları desteklenir.
+[Sandbox kredi testleri](SANDBOX_CREDIT_PURCHASES.md).
 
 Webhook `NON_RENEWING_PURCHASE` ve `CANCELLATION` kayıtları doğrulanmış exact
 `app_user_id` için işlenir; alias listesindeki her hesaba kredi verilmez.
@@ -94,23 +81,11 @@ uygulama başarı mesajı yerine bekleme mesajı gösterir; yeniden açılışta
 
 ## Tüketim ve veri bütünlüğü
 
-`credit_accounts` kişisel ve şirket hesaplarını ayırır. Her resource için
-`credit_wallets` kalıcı, dönemlik ve iade borcu tutar. Şirket havuzunu OWNER ve
-MEMBER birlikte kullanır; yalnızca aktif Business sahibi şirket adına alabilir.
-Üyelikten ayrılmak kişinin kişisel bakiyesini değiştirmez.
-
-Yeni mobil istemci `X-Workspace: PERSONAL|BUSINESS` ile aktif alanı açıkça seçer.
-Kredi ekranı aynı seçimi kullanır; yetersiz bakiyede diğer hesap devreye girmez.
-Yeni isteklerde `/credits` yalnız seçili hesabın bakiyesini yükler; diğer hesap
-alanı `null` olur. Header göndermeyen eski istemciye önceki iki hesaplı yanıt korunur.
-Üye kendi kişisel alanında kişisel paket alabilir; şirket adına alım OWNER kuralındadır.
-
-Satın alma niyetinin SKU/hesap türü açık workspace ile eşleşmelidir. Webhook,
-pending purchase, refund ve uzlaştırma aktif mobil seçime göre yeniden yönlendirilmez;
-kayıtlı işlem/niyet hesabını kullanır. Rezervasyon tamamlama kaynak hesabını ve güncel
-şirket üyeliğini doğrular; üye çıkarılırsa tüketim reddedilir. İade, güncel seçime
-bakmadan token'ın orijinal havuzuna yapılabilir. Mevcut dönem/iade/idempotency
-kuralları korunur. [Mimari ve doğrulama](../architecture/PERSONAL_BUSINESS_WORKSPACES.md).
+Her kullanıcı için `credit_accounts` içinde tek bir `user:{id}` anahtarı vardır.
+`credit_wallets` her kaynak için kalıcı, dönemlik ve iade borcu bakiyelerini tutar.
+Satın alma niyeti, doğrulanmış müşteri, ürün ve işlem kimliğiyle eşleştirilir.
+İade özgün işlemin hesabına uygulanır. Tekrar gönderilen bildirimler yeni hak vermez.
+V23 geçişi için [yayın planını](../../BUSINESS_REMOVAL_REPORT.md) izleyin.
 
 `CreditWalletService` kısa transaction içinde hesap satırını kilitler. Aynı
 kullanıcının eşzamanlı pahalı istekleri advisory lock + aktif rezervasyonla
@@ -129,10 +104,8 @@ isteyen, yetersiz kanıtlı veya teknik hatalı yanıt rezervasyonu bırakır.
 Rezervasyon 10 dakika geçerlidir. Her hesap işleminde süresi dolan rezervasyonlar
 serbest bırakılır; cron veya Railway uyanıklığı gerekmez. Eski worker'ın geç
 tamamlaması token ve rapor deneme kimliğiyle engellenir. Dönemlik iadeler sadece
-aynı geçerli döneme döner. Dönem değişince yeni 100/200 bir defa tanımlanır;
+aynı geçerli döneme döner. Yeni dönem bütçesi bir defa tanımlanır,
 kalan dönem kredileri devretmez. İptal, geçerli ödenmiş dönemi erken kapatmaz.
-Business sona erince kalıcı şirket bakiyesi korunur ama şirket AI kullanımı ve
-yeni şirket aracı ekleme aktif abonelik gerektirir.
 
 ## Başlangıç kredileri ve cihaz doğrulaması
 
@@ -148,7 +121,7 @@ Sunucu ayarları:
 - `PLAY_INTEGRITY_PACKAGE`: varsayılan `com.gorkem.ekspersiz`.
 - `PLAY_INTEGRITY_CERTIFICATE_SHA256`: Play App Signing sertifikasının base64url SHA-256 özeti.
 - `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER`: Play uygulamasına bağlı Cloud project number.
-- Railway için `PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON_B64`: Play Integrity token decode yetkisi verilmiş servis hesabının JSON dosyasının **tek satırlık Base64** kodlanmış içeriği. Bu secret'ı yalnızca backend service variables içinde saklayın; Flutter'a, GitHub'a veya loglara koymayın. Alternatif olarak `GOOGLE_APPLICATION_CREDENTIALS` ile JSON dosya yolu veya desteklenen Google ADC iş yükü kimliği kullanılabilir. `FIREBASE_CREDENTIALS_JSON` değişkeninin varlığı bu entegrasyon için otomatik kimlik doğrulaması sağlamaz. Google Cloud projesinde API etkin, servis hesabı uygun yetkili ve Play Console bağlantısı tamamlanmış olmalıdır.
+- Railway için `PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON_B64`: Play Integrity token decode yetkisi verilmiş servis hesabının JSON dosyasının **tek satırlık Base64** kodlanmış içeriği. Bu secret'ı yalnızca backend service variables içinde saklayın; mobil uygulamaya, GitHub'a veya loglara koymayın. Alternatif olarak `GOOGLE_APPLICATION_CREDENTIALS` ile JSON dosya yolu veya desteklenen Google ADC iş yükü kimliği kullanılabilir. `FIREBASE_CREDENTIALS_JSON` değişkeninin varlığı bu entegrasyon için otomatik kimlik doğrulaması sağlamaz. Google Cloud projesinde API etkin, servis hesabı uygun yetkili ve Play Console bağlantısı tamamlanmış olmalıdır.
 
 Native Android köprüsü Android ID'yi ve Standard Integrity token'ını sağlar.
 Backend 3 dakikalık tek kullanımlık challenge, request hash, paket, imza,
@@ -169,9 +142,9 @@ rotasyonu önceki claim'leri geçersizleştirir: geçmiş anahtarlarla geçiş t
 değiştirmeyin. Saklama süresi, açıklama metni ve KVKK dayanağı ürünün veri sorumlusu
 tarafından belirlenmelidir; bu teknik uygulama hukuki uygunluk onayı değildir.
 
-## Migration ve yayın sırası
+## Kredi cüzdanına geçiş ve mevcut abonelikler
 
-Yeni `V14__credit_wallets.sql`, V1–V13 dosyalarını değiştirmez. Eski satın alınmış
+`V14__credit_wallets.sql`, V1–V13 dosyalarını değiştirmez. Eski satın alınmış
 analiz bakiyesini ve transaction ID'lerini taşır; restore ile yeniden kazanç
 engellenir. Mevcut araçları silmez; kapasite fazlasını kalıcı ek slot olarak korur.
 Aktif PLUS/PRO kullanıcılarının kalan analiz ve ücretli dönem asistan hakları
@@ -180,22 +153,13 @@ boyunca desteklenir; katalogdan yeni PLUS/PRO satışı kaldırılmıştır. Sto
 ve RC offering'de yeni satışları kapatın, mevcut abonelikleri kullanıcıdan habersiz
 iptal etmeyin. Yönet/iptal bağlantısı uygulamada korunur.
 
-Mevcut Business analizlerinin geçerli ay kullanımı düşülür. Eski asistan günlük
-kayıtları geçmiş şirket sahipliği taşımadığından yeni ortak asistan havuzu geçişte
-200 ile açılır; sonraki dönemler gerçek abonelik başlangıç kimliğiyle yenilenir.
 Önceki FREE aylık haklar yeniden üretilmez; mevcut hesapların başlangıç hakkı da
 aynı güvenli cihaz claim'inden bir kere değerlendirilir.
 
-1. Veritabanı yedeği alın; migration'ı üretim kopyasında ve gerçek pgvector ile deneyin.
-2. Play/RevenueCat ürünlerini, offering'i, refund notifications ve Integrity ayarlarını hazırlayın.
-3. Backend + V14'ü yayınlayın. Migration sonrası eski backend yazıcısını çalıştırmayın:
-   eski ve yeni ledger arasında çift yazım yoktur. Rollback sadece şema geri almak
-   değildir; bu sırada gelen satın alma/tüketimleri uzlaştırmak gerekir.
-4. Flutter build **40** ve üzerini yayınlayın; ardından `MINIMUM_ANDROID_BUILD=40`
-   ayarlayın. Eski client kredi kontrolünü backend'de atlayamaz, fakat yeni fiyat ve
-   hata akışı için yükseltme gerekir. Bu değişken dağıtım ortamında ayrıca ayarlanır.
-5. Lisans test kullanıcısıyla iki kez aynı consumable, pending, iptal, refund,
-   restore, hesap değişimi, iki çalışan eşzamanlı kullanım ve gerçek cihaz claim'ini deneyin.
+V23 öncesinde [geçiş kontrollerini ve yayın planını](../../BUSINESS_REMOVAL_REPORT.md)
+uygulayın. Eski yazıcılar durdurulmadan şemayı değiştirmeyin. Lisans test hesabıyla
+aynı tüketilebilir ürünün iki ayrı alımını, gecikme, iptal, iade, geri yükleme,
+hesap değişimi, eşzamanlı kullanım ve cihaz doğrulamasını deneyin.
 
 ## V19 ve V20 kredi bütünlüğü geçişi
 
@@ -269,8 +233,7 @@ V19 değiştirilmez. V20, o anda aktif production aboneliği olan yerel canonica
 müşteri/plan/dönem için ilk tahsis hakkını snapshot'lar. Aynı dönem için wallet
 başlangıcı veya eski tahsis ledger anahtarı varsa hak önceden verilmiş sayılır;
 sıfır bakiye yeniden doldurulmaz. Hiç tahsis almamış aktif müşteri, aynı müşteri
-ve dönem sunucudan doğrulandığında global bütçeyi bir kez açabilir. Business
-müşterisinin şirketini cutover'dan sonra ilk kez oluşturması da desteklenir.
+ve dönem sunucudan doğrulandığında global bütçeyi bir kez açabilir.
 Sandbox üyeliği bağımsız bir ücretli kişisel hakkı silmez; sandbox abonelikleri
 production snapshot'ına dahil edilmez.
 
@@ -387,18 +350,12 @@ kullanılmamalıdır. Bu görevde workflow, classifier ve fingerprint guard değ
 - `mvnw.cmd test -Dcredit.test.jdbc-url=jdbc:postgresql://127.0.0.1:55439/credit_system_test`
   ayrı disposable PostgreSQL'de kredi migration/ledger/concurrency testlerini de çalıştırır.
   Varsayılan test kullanıcısı `credit_test`; şifre boş, yalnızca yerel test cluster'ı.
-  Test kendi `credit_wallet_test` şemasını oluşturur ve kaldırır. V1–V14 uygulanır.
+  Test kendi `credit_wallet_test` şemasını oluşturur ve kaldırır. V1–V23 uygulanır.
   Yerel Windows cluster'ında pgvector olmadığından sadece testte vector alanı
   REAL[] ile değiştirilir; üretim migration'ı değiştirilmez.
-- `flutter test --no-pub`: 144 test; fiyat/tasarruf, eksik ürün, pending,
-  kişisel/şirket görünümü, 320 px/2× metin ve dark/light dahil.
-  Son şirket yönlendirmesi eklemesi sonrası satın alma ekranının 9 testi ayrıca geçti.
-- `flutter analyze --no-pub` ve `flutter build apk --debug --no-pub`.
-
-Canlı Play satın alımı, gerçek imzalı cihaz token'ı ve üretim migration'ı bu
-çalışmada yürütülmedi. Mağaza fiyatları kod commit'i ile kendiliğinden değişmez.
-Eski opt-in `InspectionPersistenceTest` ayrı `inspection.test.jdbc-url` gerektirir;
-kredi testinin yerine geçmez ve bu doğrulama koşusunda etkinleştirilmedi.
+- Mobil doğrulama için `mobile-rn` içinde `npm run typecheck`, `npm run lint` ve `npm test -- --runInBand` kullanın.
+- `InspectionPersistenceTest` ayrı bir `inspection.test.jdbc-url` gerektirir.
+- [Güncel doğrulama kaydı](../../BUSINESS_REMOVAL_REPORT.md) çalıştırılan testleri ve eksikleri listeler.
 
 ## V21 — RevenueCat uzlaştırması (29 Kasım 2026)
 

@@ -31,10 +31,7 @@ Mevcut akış korunur:
   attribute ve alias listesi bu yetkiyi vermez. Exact backend müşteri kimliği
   eşleşmelidir; izin hem billing hem cüzdan servisinde denetlenir.
 - Kredi satın alma istisnası **kişisel katalog kredileri** (analiz/asistan/slot)
-  içindir; sandbox şirket consumable alımları kapalı kalır. 27 Ekim düzeltmesi
-  aynı listeyi sandbox Business aboneliğine de genişletir: yalnız doğrulanmış
-  canonical sahiplik ve kalıcı olarak izole test şirketi koşullarıyla.
-  [Business politikası ve yayın planı](PRODUCTION_BUSINESS_SANDBOX.md).
+  içindir. Sandbox abonelikleri üretimde hak vermez.
   Yeni kişisel sandbox teslimleri canonical müşteri başına ömür boyu toplam
   100 analiz, 200 asistan ve 10 slot ile sınırlıdır. Mevcut SANDBOX ledger
   teslimleri sayılır; refund limiti geri açmaz. Eski bakiyeler ve gerçek ücretli
@@ -45,8 +42,6 @@ Mevcut akış korunur:
   Bu nedenle normal kullanıcı hesabını geçici olarak test hesabı yapmayın;
   ayrı test hesapları kullanın. Doğrulanmış sandbox iadeleri yetki kaldırıldıktan
   veya hesap silindikten sonra da sadece sandbox işlem kaydına uygulanır.
-  Bu paragraf kişisel consumable bakiyeleri içindir. Sandbox Business workspace
-  erişimi, davetler ve şirket kredisi tüketimi listeden çıkarmayla hemen kapanır.
 
 ## Kayıtlar, tekrar teslim ve migration
 
@@ -91,7 +86,7 @@ Eksik/bilinmeyen webhook ortamı veya REST yanıtında boolean olmayan/eksik
 
 3. Railway **backend service Variables** içine
    `BILLING_SANDBOX_CUSTOMER_IDS=<uuid1>,<uuid2>` ekleyip yeniden deploy edin.
-   Değeri Flutter build değişkenine koymayın. `BILLING_ALLOW_SANDBOX=false`
+   Değeri mobil build değişkenine koymayın. `BILLING_ALLOW_SANDBOX=false`
    kalabilir veya eski değişken silinebilir; artık etkisizdir.
 4. `REVENUECAT_SECRET_API_KEY`, `REVENUECAT_WEBHOOK_AUTHORIZATION` ve varsa
    `REVENUECAT_WEBHOOK_SIGNING_SECRET` mevcut doğrulanmış değerleriyle kalır.
@@ -177,5 +172,5 @@ ve Railway deploy'u bu yerel testlerin kapsamı dışındadır.
 
 Yayın sonrası cihaz kontrolü: izinli test hesabıyla 5 kredi alımı → 1 kredi
 harcama → iade; iki sync ve aynı webhook tekrarı; izin listesinde olmayan
-lisans test hesabında sıfır teslim; gerçek hesapta normal kredi/Business akışı.
+lisans test hesabında sıfır teslim; gerçek hesapta normal kredi akışı.
 Hesap değiştirme ve iade önce/geç satın alma sırasını da kontrol edin.

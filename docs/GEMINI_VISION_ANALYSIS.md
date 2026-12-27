@@ -100,7 +100,7 @@ kullanır. Fotoğraf hizmetinin anahtarı Asistan'ın kendi routing/yanıt ayarl
 
 ## Kredi, geçmiş ve rapor
 
-Kredi rezervasyonu mevcut cüzdan/şirket paylaşım kurallarıyla yapılır; yalnız başarılı
+Kredi rezervasyonu kullanıcının cüzdanında yapılır; yalnız başarılı
 analiz **ve rapor** sonunda tamamlanır. Ek fotoğraf, timeout, geçersiz yanıt ve rapor
 hatasında rezervasyon bırakılır. İşlem kimliği, rezervasyon ve rapor denemesi korumaları
 korunur. Kayıp HTTP yanıtından sonra React Native önce işlemi sorgular; başarılı analizi yeniden
@@ -130,7 +130,7 @@ Deploy, Railway başlatma veya production release yapılmaz.
 
 Test e-postası kısıtı kaldırıldı. `DAMAGE_ANALYSIS_TEST_ONLY` ve
 `DAMAGE_ANALYSIS_TEST_EMAILS` artık okunmaz; Railway backend değişkenlerinden
-kaldırılmalıdır. Bu, mevcut kredi/abonelik/şirket yetkilerinden bağımsız bir hak vermez.
+kaldırılmalıdır. Bu, mevcut kredi ve abonelik haklarından bağımsız bir hak vermez.
 
 `DAMAGE_ANALYSIS_ENABLED` Spring backend ve Python AI servisinde açık olmalıdır.
 Kapalı bakım anahtarı ve başarısız readiness yeni görsel analiz/doğrulamayı kredi

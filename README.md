@@ -22,7 +22,7 @@ Ekran görselleri önceki Flutter sürümünün tarihsel örnekleridir; güncel 
 - **Araç yönetimi:** Araç profilleri, kilometre/bakım kayıtları, muayene ve bakım hatırlatmaları, birleşik araç geçmişi.
 - **AI Asistan:** Araç, bakım ve muayene soruları; uygulama bilgi tabanı; yetkili kullanıcının araç, hasar ve hatırlatma kayıtları; Türkçe sesli giriş.
 - **Entegrasyonlar:** Yakındaki servisler (Google Maps/Places), uygulama içi ve FCM bildirimleri, e-posta/Google ile giriş.
-- **Çalışma alanları ve krediler:** Tek oturumla kişisel/şirket alanı seçimi; ayrı araçlar, raporlar ve kredi havuzları. Mevcut RevenueCat satın alma/abonelik kuralları ve şirket rolleri korunur.
+- **Krediler ve Paketler** — Kalıcı analiz ve asistan kredileri, araç slotları ve mevcut abonelikler RevenueCat doğrulamasıyla yönetilir.
 
 ## Sistem mimarisi
 
@@ -61,7 +61,7 @@ Görsel analizden sonra mevcut Gemini fiyat araştırması/tahmini kullanılır;
 Belirsiz/başarısız analizlerde kredi tamamlanmaz; rapor hatasından sonra tekrar yalnız raporu üretir.
 Eski kayıt ve PDF'ler okunmaya devam eder. Yerel görsel model, eğitim veri seti ve inference ağırlığı kalmaz.
 
-Analiz test e-postası kısıtı olmadan, mevcut plan/kredi ve şirket yetkileri kapsamında açıktır.
+Analiz, test e-postası kısıtı olmadan kullanıcının araçları ve mevcut kredileri kapsamında açıktır.
 Hasar Analiz Raporu; şiddet, parça bazında bulgu/onarım ve maliyet aralığını tek ekranda birleştirir.
 Uzun anlatım açılabilir ayrıntılarda korunur; PDF paylaşımı ve ayrı Hasar Durum Tutanağı kullanılabilir.
 Sunucudaki `DAMAGE_ANALYSIS_ENABLED=false` bakım anahtarı korunur.
@@ -73,10 +73,10 @@ Sunucudaki `DAMAGE_ANALYSIS_ENABLED=false` bakım anahtarı korunur.
 
 ```mermaid
 flowchart TB
-    Q["Kullanıcı sorusu"] --> Auth["Spring Boot<br/>Yetki ve kota kontrolü"]
+    Q["Kullanıcı sorusu"] --> Auth["Spring Boot<br/>Yetki ve kredi rezervasyonu"]
     Auth --> Router["Gemini Flash-Lite<br/>Kapsam ve kaynak yönlendirme"]
     Router -->|"APP_KNOWLEDGE"| RAG["Yerel E5 embedding<br/>pgvector RAG"]
-    Router -->|"PUBLIC_WEB"| Web["Gemini<br/>Gerektiğinde Google Search"]
+    Router -->|"PUBLIC_WEB"| Web["Gemini<br/>Google Search"]
     Router -->|"USER_DATA"| Tools["Yetkilendirilmiş backend araçları"]
     Router -->|"Kapsam dışı / eksik bilgi"| Stop["Sabit yanıt / açıklama isteği"]
     RAG -->|"Yeterli kanıt"| Answer["Gemini yanıt üretimi"]
@@ -86,7 +86,7 @@ flowchart TB
     Answer --> Done
 ```
 
-**İşleyiş:** Kapsam dışı veya kanıtı yetersiz sorular ana yanıt modeline gönderilmez. RAG yalnızca EksperSiz uygulama bilgisini içerir; kişisel veriler yetkili backend araçlarıyla alınır. Başarılı yanıtlar günlük kotadan düşülür, başarısız çağrıların rezervasyonu serbest bırakılır.
+Spring Boot ilk model çağrısından önce kredi ayırır. Başarılı yanıt bir kredi tüketir. Hata, açıklama isteği veya kapsam dışı soruda kredi serbest bırakılır. Yalnızca uygulama bilgisi RAG üzerinden alınır. Kişisel verilere yetkili sunucu araçları erişir.
 
 Ayrıntılar: [AI Asistan mimarisi](docs/ai-assistant/ARCHITECTURE.md).
 
@@ -98,7 +98,7 @@ Fiyat hesaplaması yalnızca Gemini'nin görsel bulguları, önerilen işlem, ar
 
 ## Güvenlik ve veri bütünlüğü
 
-- **Kimlik ve yetki:** JWT, Spring Security, BCrypt, Google ID token doğrulaması; kullanıcı ve BUSINESS OWNER/MEMBER kaynak erişim kontrolleri.
+- **Kimlik ve yetki** — JWT, Spring Security, BCrypt, Google ID token doğrulaması ve kayıt sahipliği denetimi.
 - **AI veri izolasyonu:** LLM'e doğrudan veritabanı erişimi verilmez; kullanıcıya özel sorgular sunucu tarafında yetkilendirilir. Kaynak metinleri ve sohbet geçmişi güvenilmeyen girdi kabul edilir.
 - **Ödeme ve kota:** RevenueCat doğrulama/senkronizasyonu, mükerrer işlem koruması, plan geçerlilik kontrolü ve eşzamanlı AI soru rezervasyonları.
 - **Veri yönetimi:** Flyway şema sürümleme, görsel yükleme doğrulaması, sürümlü bilgi tabanı ingest süreci ve tutanaklar için SHA-256 içerik özeti.
@@ -125,29 +125,13 @@ Fiyat hesaplaması yalnızca Gemini'nin görsel bulguları, önerilen işlem, ar
 | Veri | PostgreSQL, pgvector |
 | Dağıtım ve entegrasyon | Docker, Railway, Google Play, Google Places, Brevo |
 
-## Çalışma alanları ve kullanım hakları
+## Hesap ve kullanım hakları
 
-Şirket sahibi ve üyeleri aynı oturumla **Kişisel Hesap** ve **Şirket Hesabı** arasında geçiş yapabilir.
-Araçlar, analiz geçmişi, asistan bağlamı, kredi havuzu ve araç kapasitesi aktif alana göre belirlenir.
-Şirkete katılmak kişisel araçları veya satın alınmış kredileri şirkete taşımaz.
+Her kullanıcı kendi araçlarını, raporlarını, hatırlatıcılarını ve satın alımlarını yönetir.
+Kalıcı ve dönemlik bakiyeler aynı `user:{id}` hesabında ayrı tutulur.
+Aktif PLUS ve PRO aboneliklerinin dönem hakları korunur.
 
-Kişisel kullanım `user:{id}`, şirket kullanımı `business:{id}` cüzdanından karşılanır;
-yetersiz bakiyede diğer havuz kullanılmaz. Şirket üyeleri ortak kredileri kullanabilir,
-şirket adına satın alma yetkisi mevcut OWNER kuralına tabidir. Business sahibinin kişisel
-alanı ayrı kalır; Business aboneliği kişisel alana şirket kotası vermez.
-
-Mevcut kredi modelinde şirket aboneliği 10 ortak araç kapasitesi ve abonelik dönemi başına
-100 analiz / 200 asistan kredisi içerir. Kişisel kalıcı kredi/slotlar, uygun başlangıç
-kredileri ve önceki PLUS/PRO dönem hakları mevcut backend kurallarıyla yönetilir.
-[Güncel kredi sistemi](docs/billing/CREDIT_SYSTEM.md) ·
-[Workspace mimarisi, güvenlik ve yayın sırası](docs/architecture/PERSONAL_BUSINESS_WORKSPACES.md).
-
-Business satın alımı sunucuda doğrulanınca **Şirketini oluştur** adımı açılır.
-Şirket adı ve açık onayınızla kurulum tamamlanır; üyelik yenilenip workspace yetkisi
-doğrulandıktan sonra şirket alanına geçilir. Yarım kalan kuruluma **Krediler ve
-Paketler → Şirketini oluştur** yolundan tekrar ödeme yapmadan devam edebilirsiniz.
-Sandbox abonelikleri üretimde Business hakkı vermez.
-[Business satın alma ve sorun giderme](docs/billing/BUSINESS_WORKSPACE_ONBOARDING.md).
+[Kredi sistemi](docs/billing/CREDIT_SYSTEM.md) · [Geçiş ve yayın planı](BUSINESS_REMOVAL_REPORT.md)
 
 ## Geliştirme ve test
 

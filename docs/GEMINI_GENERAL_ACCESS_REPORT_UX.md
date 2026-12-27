@@ -10,13 +10,13 @@ master merge veya canlı Gemini çağrısı yapılmadı.
 
 Backend'deki e-posta izin listesi kaldırıldı. Eski pilot değişkenleri artık
 fotoğraf doğrulama, analiz veya rapor tekrarını kısıtlamaz. Kimlik doğrulama,
-kayıt/şirket sahipliği, abonelik ve kredi cüzdanı kontrolleri aynı kalır.
+kayıt sahipliği, abonelik ve kredi cüzdanı kontrolleri aynı kalır.
 Genel erişim ek ücretsiz hak veya sınırsız kullanım oluşturmaz.
 
 Kredi rezervasyonu görsel analizden önce yapılır. Başarılı analiz ve rapor sonunda
 tüketim/erişim bir kez kaydedilir. Uygun olmayan veya belirsiz fotoğraf, teknik
 hata ve rapor hatası rezervasyonu bırakır. İşlem ve rapor denemesi kimlikleri,
-şirket havuzu, iade ve tekrar istek korumaları korunur.
+iade ve tekrar istek korumaları korunur.
 
 `DAMAGE_ANALYSIS_ENABLED=false` ve başarısız AI readiness yeni görsel analiz ve
 fotoğraf doğrulamayı kredi ayırmadan kapatır. Geçmişi okuma ve kayıtlı bulgulardan
@@ -71,8 +71,8 @@ ilgili değildir; kaldırmayın. Analiz test listesi ile ödeme sandbox kurallar
 3. Mevcut Python servisinde Gemini readiness ve servis kimliğini doğrulayın;
    `DAMAGE_ANALYSIS_ENABLED=true` olmalı. Python kodu bu çalışmada değişmediği için
    yalnız bu özellik adına yeniden deploy gerekmez.
-4. Backend'de `DAMAGE_ANALYSIS_ENABLED=true` uygulayın. Önce normal kişisel hesap
-   ve şirket üyesiyle yetki/kredi, yetersiz bakiye, başarılı tek tüketim, hata/iade
+4. Backend'de `DAMAGE_ANALYSIS_ENABLED=true` uygulayın. Önce farklı hesaplarla
+   yetki ve kredi denetimlerini, yetersiz bakiyeyi, başarılı tek tüketimi, hata, iade
    ve rapor tekrarını hedef ortamda doğrulayın. Bu adım gerçek sağlayıcı maliyeti oluşturabilir.
 5. Yeni Flutter AAB'yi normal mağaza yayın sürecinden geçirin. Erişim backend
    değişikliğiyle genişler; yeni rapor tasarımı için mobil güncelleme gerekir.
