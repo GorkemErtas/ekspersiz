@@ -39,6 +39,18 @@ class RevenueCatPurchaseStateClientTest {
         assertThrows(BillingProviderException.class,() -> new RevenueCatPurchaseStateClient(http,"https://api.revenuecat.com/v2","","").currentState(purchase()));
         verifyNoInteractions(http);
     }
+    @Test void incompleteStoreEvidenceCannotAuthorizeAStateChangeOrTriggerANetworkRequest() {
+        var sku = "eksper_analysis_5";
+        var id = "test-order";
+        for (var incomplete : java.util.List.of(
+                new RevenueCatPurchase(sku, id, Instant.EPOCH, true, null),
+                new RevenueCatPurchase(sku, id, Instant.EPOCH, true, " "),
+                new RevenueCatPurchase(sku, id, null, false, "play_store"),
+                new RevenueCatPurchase(sku, "", Instant.EPOCH, false, "play_store"))) {
+            assertThrows(BillingProviderException.class, () -> client.currentState(incomplete));
+        }
+        verifyNoInteractions(http);
+    }
     @Test void wrongEnvironmentStoreTransactionUnknownStatusAndAmbiguousOrIncompleteListsCannotRestoreCredits() {
         String good=item("owned","app_store","production",purchase().transactionId());
         for(String body:new String[]{"{\"items\":[]}","{\"items\":["+item("owned","app_store","sandbox",purchase().transactionId())+"]}",

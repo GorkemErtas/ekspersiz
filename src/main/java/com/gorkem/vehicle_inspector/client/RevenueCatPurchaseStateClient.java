@@ -23,7 +23,10 @@ public class RevenueCatPurchaseStateClient {
         this.projectId=projectId==null?"":projectId.trim(); this.key=key==null?"":key.trim();
     }
     public State currentState(RevenueCatPurchase purchase) {
-        if (key.isBlank() || !projectId.matches("[A-Za-z0-9_-]+"))
+        if (key.isBlank() || !projectId.matches("[A-Za-z0-9_-]+")
+                || purchase.store() == null || purchase.store().isBlank()
+                || purchase.purchasedAt() == null || purchase.transactionId() == null
+                || purchase.transactionId().isBlank())
             throw unavailable();
         var uri=UriComponentsBuilder.fromUriString(baseUrl).path("/projects/{project}/purchases")
                 .queryParam("store_purchase_identifier","{transaction}")
