@@ -6,7 +6,6 @@ export const user: UserProfile = {
   id: 1,
   fullName: 'Deniz Yılmaz',
   email: 'deniz@example.com',
-  subscriptionPlan: 'PRO',
 };
 function setup() {
   const values = new Map<string, string>();
@@ -58,11 +57,14 @@ test('restoring a token clears old preferences even without a new login', async 
   expect(values.has('workspace.user.1')).toBe(false);
   expect(session.getSnapshot().token).toBe('token');
 });
-test('unsupported plans fail closed and obsolete profile fields are discarded', () => {
-  expect(() =>
-    parseProfile({ ...user, subscriptionPlan: 'BUSINESS' }),
-  ).toThrow();
-  expect(parseProfile({ ...user, businessAccount: { id: 9 } })).toEqual(user);
+test('obsolete profile fields are discarded', () => {
+  expect(
+    parseProfile({
+      ...user,
+      subscriptionPlan: 'FREE',
+      businessAccount: { id: 9 },
+    }),
+  ).toEqual(user);
 });
 test('account changes abort work and evict private records', async () => {
   const { session, query } = setup();
@@ -74,13 +76,13 @@ test('account changes abort work and evict private records', async () => {
   expect(controller.signal.aborted).toBe(true);
   expect(query.getQueryData(['private-report'])).toBeUndefined();
 });
-test('plan refresh during reconciliation retains request generation', async () => {
+test('profile refresh during reconciliation retains request generation', async () => {
   const { session } = setup();
   await login(session);
   const generation = session.getSnapshot().generation;
   await session.refreshProfile(async () => ({
     ...user,
-    subscriptionPlan: 'FREE',
+    fullName: 'Updated',
   }));
   expect(session.getSnapshot().generation).toBe(generation);
 });

@@ -1,8 +1,5 @@
 import { inspectionLabels } from './inspectionLabels';
 export const labels: Record<string, string> = {
-  FREE: 'Ücretsiz',
-  PLUS: 'Plus',
-  PRO: 'Pro',
   ACTIVE: 'Aktif',
   EXPIRED: 'Süresi doldu',
   NONE: 'Yok',

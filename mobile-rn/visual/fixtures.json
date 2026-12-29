@@ -2,8 +2,7 @@
   "profile": {
     "id": 7,
     "fullName": "Deniz Yılmaz",
-    "email": "deniz@example.com",
-    "subscriptionPlan": "FREE"
+    "email": "deniz@example.com"
   },
   "vehicle": {
     "id": 1,
@@ -99,13 +98,8 @@
   "billing": {
     "status": {
       "billingCustomerId": "visual_fixture_7",
-      "currentPlan": "FREE",
-      "status": "NONE",
-      "autoRenewing": false,
-      "sandbox": false,
-      "verificationStatus": "NOT_CONFIGURED"
-    },
-    "plans": []
+      "verificationStatus": "VERIFIED"
+    }
   },
   "credits": {
     "personal": {
@@ -113,25 +107,25 @@
       "usedSlots": 1,
       "totalSlots": 3,
       "balances": {
-        "ANALYSIS": { "available": 5, "periodic": 0 },
-        "ASSISTANT": { "available": 10, "periodic": 0 }
+        "ANALYSIS": { "available": 5 },
+        "ASSISTANT": { "available": 10 }
       }
     },
     "products": [
       {
-        "productId": "analysis_10",
+        "productId": "eksper_analysis_10",
         "resource": "ANALYSIS",
         "quantity": 10,
         "referencePrice": 250
       },
       {
-        "productId": "assistant_20",
+        "productId": "eksper_assistant_20",
         "resource": "ASSISTANT",
         "quantity": 20,
         "referencePrice": 100
       },
       {
-        "productId": "vehicle_slot_1",
+        "productId": "eksper_slot_1",
         "resource": "SLOT",
         "quantity": 1,
         "referencePrice": 50
@@ -141,10 +135,6 @@
   "assistant": {
     "status": "ACTIVE",
     "canAsk": true,
-    "dailyLimit": 10,
-    "usedToday": 0,
-    "remainingToday": 10,
-    "outOfScopeAttemptsToday": 0,
-    "quotaPeriod": "CREDIT"
+    "remainingToday": 10
   }
 }

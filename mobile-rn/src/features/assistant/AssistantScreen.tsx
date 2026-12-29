@@ -195,14 +195,6 @@ export default function AssistantScreen() {
                   Kalan asistan kredisi: {entitlement.data.remainingToday}
                 </AppText>
               )}
-              {entitlement.data?.trialExpiresAt && (
-                <AppText variant="bodySmall">
-                  Deneme bitişi:{' '}
-                  {new Date(entitlement.data.trialExpiresAt).toLocaleString(
-                    'tr-TR',
-                  )}
-                </AppText>
-              )}
               {entitlement.data?.lockedUntil && (
                 <AppText variant="bodySmall">
                   Asistan erişimi{' '}

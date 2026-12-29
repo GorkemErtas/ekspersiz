@@ -96,13 +96,9 @@ export default function ProfileScreen({
     router = useRouter(),
     { colors } = useTheme(),
     action = useAction(),
-    credits = useResource('credits', billingApi.credits),
-    billing = useResource('billing', billingApi.overview);
+    credits = useResource('credits', billingApi.credits);
   if (!profile) return null;
-  const account = credits.data?.personal,
-    plan = billing.data?.status.currentPlan ?? profile.subscriptionPlan,
-    planLabel =
-      plan === 'FREE' ? 'Kredi hesabı' : `${plan} · Önceki dönem hakları aktif`;
+  const account = credits.data?.personal;
   const parts = profile.fullName.trim().split(/\s+/),
     initials =
       `${parts[0]?.[0] ?? 'E'}${parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : ''}`.toLocaleUpperCase(
@@ -174,7 +170,7 @@ export default function ProfileScreen({
               variant="bodySmall"
               style={{ fontWeight: '700', flexShrink: 1 }}
             >
-              {planLabel}
+              Kredi hesabı
             </AppText>
           </View>
         </View>
@@ -183,8 +179,6 @@ export default function ProfileScreen({
         <Row icon="person" title="Ad Soyad" value={profile.fullName} />
         <Divider />
         <Row icon="email" title="E-posta" value={profile.email} />
-        <Divider />
-        <Row icon="premium" title="Abonelik durumu" value={planLabel} />
       </Card>
       <View style={{ marginTop: 5 }}>
         <Card style={{ padding: 0 }}>
@@ -264,7 +258,7 @@ export default function ProfileScreen({
         onPress={() =>
           confirm(
             'Hesap silinsin mi?',
-            'Bu işlem hesabınızı ve kişisel kayıtlarınızı kalıcı olarak siler. Aktif mağaza aboneliğiniz varsa önce mağazadan iptal edin.',
+            'Bu işlem hesabınızı ve kişisel kayıtlarınızı kalıcı olarak siler. Bekleyen satın alımlarınızı önce kontrol edin.',
             () =>
               void action.run(async () => {
                 await unregisterDevice();

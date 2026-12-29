@@ -1,10 +1,10 @@
-import { Linking, Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { billingApi, refreshProfile } from '../../core/services';
 import { useResource, invalidate } from '../../core/queries';
 import { money } from '../../core/labels';
 import { welcomeCredits } from '../../platform/native';
 import { AppText, Button, Card, Gap } from '../../design/components';
-import { Badge, Heading, Page, Select, StateView } from '../../design/layout';
+import { Heading, Page, Select, StateView } from '../../design/layout';
 import { useAction } from '../auth/useAction';
 import { billing } from './store';
 import {
@@ -44,8 +44,7 @@ export default function BillingScreen() {
     [resource, setResource] = useState('ANALYSIS'),
     [notice, setNotice] = useState('');
   const account = credits.data?.personal;
-  const packages = indexPackages(data.data?.packages ?? []),
-    status = data.data?.overview.status;
+  const packages = indexPackages(data.data?.packages ?? []);
   const refresh = async () => {
     await data.refetch();
     await credits.refetch();
@@ -67,17 +66,6 @@ export default function BillingScreen() {
         throw error;
       }
     });
-  const manage = async () => {
-    const url =
-      status?.managementUrl ??
-      (Platform.OS === 'ios'
-        ? 'https://apps.apple.com/account/subscriptions'
-        : 'https://play.google.com/store/account/subscriptions');
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:')
-      throw new Error('Abonelik yönetim bağlantısı geçersiz.');
-    await Linking.openURL(url);
-  };
   return (
     <Page
       title="Krediler ve Paketler"
@@ -108,15 +96,6 @@ export default function BillingScreen() {
               />
             </Card>
           )}
-          {status?.verificationStatus === 'SANDBOX_REJECTED' && (
-            <Card>
-              <AppText>
-                Test mağazası satın alımı bu sunucuda üretim aboneliği olarak
-                kabul edilmedi. Yeniden ödeme yapmadan yapılandırmayı kontrol
-                edin.
-              </AppText>
-            </Card>
-          )}
           <Card>
             <AppText variant="titleLarge">Bakiyeniz</AppText>
             <Gap />
@@ -135,9 +114,6 @@ export default function BillingScreen() {
                           ? 'Hasar analizi'
                           : 'Asistan kredisi'}
                       </AppText>
-                      <AppText variant="bodySmall">
-                        Dönem hakkı: {account.balances[key]?.periodic ?? 0}
-                      </AppText>
                     </View>
                   ))}
                 </View>
@@ -150,21 +126,6 @@ export default function BillingScreen() {
               <AppText>Bakiye alınamadı. Yeniden kontrol edin.</AppText>
             )}
           </Card>
-          {status && ['PLUS', 'PRO'].includes(status.currentPlan) && (
-            <Card>
-              <Badge text={status.currentPlan} />
-              <Gap />
-              <AppText>
-                Önceki aboneliğinizin ödenmiş dönem hakları korunur. Yeni
-                bireysel alımlar kredi paketleriyle yapılır.
-              </AppText>
-              <Button
-                label="Önceki aboneliği yönet / iptal et"
-                variant="text"
-                onPress={() => void action.run(manage)}
-              />
-            </Card>
-          )}
           <Select
             title="Paket türü"
             value={resource}

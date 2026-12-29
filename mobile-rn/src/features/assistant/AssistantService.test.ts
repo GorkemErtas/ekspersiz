@@ -16,7 +16,6 @@ async function setup() {
       id: 1,
       fullName: 'Deniz',
       email: 'd@example.com',
-      subscriptionPlan: 'FREE',
     },
     session.beginLogin(),
   );

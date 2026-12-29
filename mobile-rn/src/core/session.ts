@@ -118,7 +118,7 @@ export class Session {
       this.check(generation);
       if (request !== this.profileRequest) throw new StaleSessionError();
     }
-    // A plan refresh must not interrupt a payment or an in-flight request.
+    // A profile refresh must not interrupt a payment or an in-flight request.
     this.publish({ profile });
   }
   private clearLegacyPreference(id: number) {

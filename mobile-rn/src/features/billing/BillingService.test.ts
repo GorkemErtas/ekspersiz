@@ -18,25 +18,8 @@ const product: CreditProduct = {
 const overview: BillingOverview = {
   status: {
     billingCustomerId: 'server_identity_7',
-    currentPlan: 'FREE',
-    status: 'ACTIVE',
-    autoRenewing: false,
-    sandbox: false,
     verificationStatus: 'VERIFIED',
   },
-  plans: [
-    {
-      plan: 'PRO',
-      title: 'Pro',
-      description: '',
-      productId: 'eksper_pro_monthly',
-      packageIdentifier: 'pro_monthly',
-      fallbackMonthlyPrice: 100,
-      currency: 'TRY',
-      highlighted: true,
-      features: [],
-    },
-  ],
 };
 async function setup() {
   const session = new Session(
@@ -53,7 +36,6 @@ async function setup() {
       id: 7,
       fullName: 'Deniz',
       email: 'deniz@example.com',
-      subscriptionPlan: 'FREE',
     },
     session.beginLogin(),
   );
@@ -82,7 +64,6 @@ async function setup() {
         },
       },
     ]),
-    active: jest.fn(async () => false),
     purchase: jest.fn(async () => {
       order.push('native');
       return 'GPA.txn/1';
@@ -204,9 +185,8 @@ test('a session change during pending journal cleanup stops subsequent transacti
   const x = await setup();
   await x.pendingStore.write('user.7', [
     {
-      sku: 'eksper_pro_monthly',
-      kind: 'subscription',
-      plan: 'PRO',
+      sku: 'eksper_analysis_5',
+      transaction: 'first-order',
       at: Date.now(),
       known: [],
     },
@@ -217,17 +197,16 @@ test('a session change during pending journal cleanup stops subsequent transacti
       known: [],
     },
   ]);
-  x.request.mockResolvedValue({
-    ...overview,
-    status: { ...overview.status, currentPlan: 'PRO' },
-  });
+  x.request.mockImplementation(async (path) =>
+    path.startsWith('/credits/purchases/') ? { confirmed: true } : overview,
+  );
   x.pendingStore.write.mockImplementationOnce(async () => {
     await x.session.logout();
   });
   await expect(x.service.load()).rejects.toThrow('Oturum değişti');
   expect(
     x.request.mock.calls.some(([path]) =>
-      path.startsWith('/credits/purchases/'),
+      path.endsWith('/old-user-transaction'),
     ),
   ).toBe(false);
 });
@@ -282,95 +261,25 @@ test('native package aliases cannot replace an actual SKU mapping', () => {
     };
   expect(indexPackages([real, collision]).get('real')).toBe(real);
 });
-test('an already active store subscription suppresses a duplicate payment', async () => {
+test('restore uses the server customer identity before syncing consumables', async () => {
   const x = await setup();
-  (x.gateway.active as jest.Mock).mockResolvedValue(true);
-  await expect(
-    x.service.purchasePlan(overview.plans[0]!),
-  ).rejects.toBeInstanceOf(PaymentPending);
-  expect(x.gateway.purchase).not.toHaveBeenCalled();
-  expect(x.order.filter((path) => path === '/billing/sync')).toHaveLength(1);
-});
-
-test('an old refund reconciliation warning never requests another payment for a verified active plan', async () => {
-  const x = await setup();
-  x.request.mockResolvedValue({
-    ...overview,
-    status: {
-      ...overview.status,
-      currentPlan: 'PRO',
-      verificationStatus: 'PURCHASE_RECONCILIATION_PENDING',
-    },
-  });
-  const result = await x.service.purchasePlan(overview.plans[0]!);
-  expect(result.status.currentPlan).toBe('PRO');
-  expect(result.status.verificationStatus).toBe(
-    'PURCHASE_RECONCILIATION_PENDING',
+  await x.service.restore();
+  expect(x.gateway.configure).toHaveBeenCalledWith(
+    overview.status.billingCustomerId,
   );
+  expect(x.gateway.restore).toHaveBeenCalledTimes(1);
+  expect(x.order).toEqual(['/billing', '/billing/sync']);
   expect(x.gateway.purchase).not.toHaveBeenCalled();
 });
 
-test('an unknown subscription payment survives a service restart and cannot open another sheet', async () => {
+test('restore cannot reconcile another account after a session change', async () => {
   const x = await setup();
-  (x.gateway.packages as jest.Mock).mockResolvedValue([
-    {
-      identifier: 'pro_monthly',
-      storeProduct: {
-        identifier: 'eksper_pro_monthly',
-        price: 100,
-        currencyCode: 'TRY',
-        priceString: '₺100',
-      },
-    },
-  ]);
-  (x.gateway.purchase as jest.Mock).mockRejectedValueOnce(
-    new Error('connection lost'),
+  (x.gateway.restore as jest.Mock).mockImplementationOnce(async () =>
+    x.session.logout(),
   );
-  await expect(
-    x.service.purchasePlan(overview.plans[0]!),
-  ).rejects.toBeInstanceOf(PaymentPending);
-  const next = new BillingService(
-    { request: x.request } as unknown as Api,
-    x.session,
-    x.gateway,
-    x.pendingStore,
-  );
-  await expect(next.purchasePlan(overview.plans[0]!)).rejects.toBeInstanceOf(
-    PaymentPending,
-  );
-  expect(x.gateway.purchase).toHaveBeenCalledTimes(1);
-});
-
-test('subscription cancellation clears its journal; server-lagged success keeps it pending', async () => {
-  const x = await setup();
-  (x.gateway.packages as jest.Mock).mockResolvedValue([
-    {
-      identifier: 'pro_monthly',
-      storeProduct: {
-        identifier: 'eksper_pro_monthly',
-        price: 100,
-        currencyCode: 'TRY',
-        priceString: '₺100',
-      },
-    },
-  ]);
-  (x.gateway.purchase as jest.Mock).mockRejectedValueOnce(
-    new PaymentCancelled(),
-  );
-  await expect(
-    x.service.purchasePlan(overview.plans[0]!),
-  ).rejects.toBeInstanceOf(PaymentCancelled);
-  expect(x.service.isPending('eksper_pro_monthly')).toBe(false);
-  await expect(
-    x.service.purchasePlan(overview.plans[0]!),
-  ).rejects.toBeInstanceOf(PaymentPending);
-  expect(x.service.isPending('eksper_pro_monthly')).toBe(true);
-  x.request.mockResolvedValue({
-    ...overview,
-    status: { ...overview.status, currentPlan: 'PRO' },
-  });
-  await x.service.load();
-  expect(x.service.isPending('eksper_pro_monthly')).toBe(false);
+  await expect(x.service.restore()).rejects.toThrow();
+  expect(x.order).toEqual(['/billing']);
+  expect(x.gateway.purchase).not.toHaveBeenCalled();
 });
 
 test('journal persistence failure occurs before a server intent or native payment', async () => {

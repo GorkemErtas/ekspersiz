@@ -4,7 +4,6 @@ import { api, session } from './runtime';
 import type {
   AppNotification,
   AssistantEntitlement,
-  BillingOverview,
   CreditOverview,
   DamageRecord,
   HistoryItem,
@@ -202,8 +201,6 @@ export const notifications = {
     api.request('/notifications/read-all', { method: 'PUT', body: {} }),
 };
 export const billingApi = {
-  overview: () => get<BillingOverview>('/billing'),
-  sync: () => write<BillingOverview>('/billing/sync'),
   credits: async (signal?: AbortSignal) => {
     const credits = await get<CreditOverview>('/credits', signal);
     return {

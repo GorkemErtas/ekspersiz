@@ -302,15 +302,7 @@ const server = http.createServer(async (req, res) => {
         return reply(record, method === 'POST' ? 201 : 200);
       }
     }
-    if (path === '/analysis-quota')
-      return reply({
-        plan: 'FREE',
-        used: 0,
-        limit: 5,
-        remaining: 5,
-        freeRemaining: 0,
-        purchasedCredits: 5,
-      });
+    if (path === '/analysis-quota') return reply({ remaining: 5 });
     if (path === '/billing' || path === '/billing/sync')
       return reply(initial.billing);
     if (path === '/credits') {

@@ -185,12 +185,7 @@ export interface ChatMessage {
 export interface AssistantEntitlement {
   status: string;
   canAsk: boolean;
-  dailyLimit: number;
-  usedToday: number;
   remainingToday: number;
-  outOfScopeAttemptsToday: number;
-  quotaPeriod: string;
-  trialExpiresAt?: string | null;
   lockedUntil?: string | null;
 }
 export interface AssistantReply {
@@ -203,30 +198,10 @@ export interface AssistantReply {
 }
 export interface BillingStatus {
   billingCustomerId: string;
-  currentPlan: string;
-  status: string;
-  productId?: string | null;
-  autoRenewing: boolean;
-  sandbox: boolean;
-  currentPeriodEndsAt?: string | null;
-  managementUrl?: string | null;
-  lastSyncedAt?: string | null;
   verificationStatus: string;
-}
-export interface BillingPlan {
-  plan: string;
-  title: string;
-  description: string;
-  productId: string | null;
-  packageIdentifier: string | null;
-  fallbackMonthlyPrice: number;
-  currency: string;
-  highlighted: boolean;
-  features: string[];
 }
 export interface BillingOverview {
   status: BillingStatus;
-  plans: BillingPlan[];
 }
 export interface CreditProduct {
   productId: string;
@@ -238,7 +213,7 @@ export interface CreditAccount {
   canPurchase: boolean;
   usedSlots: number;
   totalSlots: number;
-  balances: Record<string, { available: number; periodic: number }>;
+  balances: Record<string, { available: number }>;
 }
 export interface CreditOverview {
   personal: CreditAccount | null;

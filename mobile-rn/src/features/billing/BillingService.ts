@@ -3,7 +3,6 @@ import type { Session } from '../../core/session';
 import { isIndividualCreditSku } from '../../core/models';
 import type {
   BillingOverview,
-  BillingPlan,
   CreditOverview,
   CreditProduct,
 } from '../../core/models';
@@ -24,12 +23,7 @@ export interface StoreGateway {
   >;
   configure: (identity: string) => Promise<boolean>;
   packages: () => Promise<StorePackage[]>;
-  active: (sku: string) => Promise<boolean>;
-  purchase: (
-    pkg: StorePackage,
-    oldSku?: string,
-    upgrade?: boolean,
-  ) => Promise<string>;
+  purchase: (pkg: StorePackage) => Promise<string>;
   restore: () => Promise<void>;
 }
 export interface PendingCredit {
@@ -37,8 +31,6 @@ export interface PendingCredit {
   at: number;
   known: string[];
   transaction?: string;
-  kind?: 'subscription';
-  plan?: string;
 }
 export interface PendingStore {
   read: (scope: string) => Promise<PendingCredit[]>;
@@ -127,16 +119,6 @@ export class BillingService {
         this.check(generation);
         for (const item of pending) {
           this.check(generation);
-          if (item.kind === 'subscription') {
-            if (verified.status.currentPlan === item.plan)
-              await this.savePending(
-                scope,
-                (this.pending.get(scope) ?? []).filter(
-                  (entry) => entry !== item,
-                ),
-              );
-            continue;
-          }
           if (!isIndividualCreditSku(item.sku)) continue;
           const transaction =
             item.transaction ??
@@ -257,96 +239,6 @@ export class BillingService {
       }
     });
   }
-  async purchasePlan(plan: BillingPlan) {
-    return this.exclusive(async () => {
-      const { generation } = this.session.getSnapshot();
-      const scope = this.scope(),
-        pending = await this.readPending(scope);
-      this.check(generation);
-      if (!['PLUS', 'PRO'].includes(plan.plan))
-        throw new Error('Bu plan mağaza üzerinden satın alınamaz.');
-      const overview = await this.overview();
-      this.check(generation);
-      if (!(await this.gateway.configure(overview.status.billingCustomerId)))
-        throw new Error('Satın alma mağazası şu anda kullanılamıyor.');
-      this.check(generation);
-      const verified = await this.sync();
-      this.check(generation);
-      if (
-        verified.status.currentPlan === plan.plan ||
-        verified.status.verificationStatus === 'SANDBOX_REJECTED'
-      )
-        return verified;
-      const canonical = verified.plans.find((item) => item.plan === plan.plan);
-      if (!canonical?.productId || !canonical.packageIdentifier)
-        throw new Error('Bu plan mağaza üzerinden satın alınamaz.');
-      if (await this.gateway.active(canonical.productId)) {
-        this.check(generation);
-        throw new PaymentPending();
-      }
-      this.check(generation);
-      if (pending.some((item) => item.sku === canonical.productId))
-        throw new PaymentPending();
-      const packages = await this.gateway.packages();
-      this.check(generation);
-      const pkg = indexPackages(packages).get(canonical.packageIdentifier);
-      if (
-        !pkg ||
-        !(
-          pkg.storeProduct.identifier === canonical.productId ||
-          pkg.storeProduct.identifier.startsWith(`${canonical.productId}:`)
-        )
-      )
-        throw new Error('Bu plan mağazada henüz yayınlanmadı.');
-      const changing =
-        verified.status.currentPlan !== 'FREE' &&
-        verified.status.currentPlan !== canonical.plan;
-      const rank = (value: string) => ['FREE', 'PLUS', 'PRO'].indexOf(value);
-      if (changing && !verified.status.productId)
-        throw new Error(
-          'Mevcut mağaza aboneliği doğrulanamadı. Yeniden ödeme yapmadan aboneliği kontrol edin.',
-        );
-      const item: PendingCredit = {
-        sku: canonical.productId,
-        at: Date.now(),
-        known: [],
-        kind: 'subscription',
-        plan: canonical.plan,
-      };
-      await this.savePending(scope, [...pending, item]);
-      try {
-        this.check(generation);
-      } catch (error) {
-        await this.savePending(scope, pending);
-        throw error;
-      }
-      try {
-        item.transaction = await this.gateway.purchase(
-          pkg,
-          changing ? verified.status.productId! : undefined,
-          rank(canonical.plan) > rank(verified.status.currentPlan),
-        );
-        await this.savePending(scope, [...pending, item]);
-      } catch (error) {
-        if (error instanceof PaymentCancelled) {
-          await this.savePending(scope, pending);
-          throw error;
-        }
-        throw new PaymentPending();
-      }
-      try {
-        this.check(generation);
-        const result = await this.sync();
-        this.check(generation);
-        if (result.status.currentPlan !== canonical.plan)
-          throw new PaymentPending();
-        await this.savePending(scope, pending);
-        return result;
-      } catch {
-        throw new PaymentPending();
-      }
-    });
-  }
   async restore() {
     return this.exclusive(async () => {
       const { generation } = this.session.getSnapshot();
@@ -357,7 +249,9 @@ export class BillingService {
       this.check(generation);
       await this.gateway.restore();
       this.check(generation);
-      return this.sync();
+      const verified = await this.sync();
+      this.check(generation);
+      return verified;
     });
   }
 }

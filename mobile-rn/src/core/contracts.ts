@@ -2,7 +2,6 @@ export interface UserProfile {
   id: number;
   fullName: string;
   email: string;
-  subscriptionPlan: string;
 }
 
 export interface AuthResponse extends Omit<UserProfile, 'id'> {
@@ -23,9 +22,7 @@ export function parseProfile(value: unknown, login = false): UserProfile {
     !Number.isSafeInteger(id) ||
     (id as number) <= 0 ||
     typeof value.fullName !== 'string' ||
-    typeof value.email !== 'string' ||
-    typeof value.subscriptionPlan !== 'string' ||
-    !['FREE', 'PLUS', 'PRO'].includes(value.subscriptionPlan)
+    typeof value.email !== 'string'
   ) {
     throw new Error('Sunucudan geçersiz kullanıcı bilgisi alındı.');
   }
@@ -33,6 +30,5 @@ export function parseProfile(value: unknown, login = false): UserProfile {
     id: id as number,
     fullName: value.fullName,
     email: value.email,
-    subscriptionPlan: value.subscriptionPlan,
   };
 }

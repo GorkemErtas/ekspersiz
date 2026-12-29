@@ -41,33 +41,18 @@ const gateway: StoreGateway = {
   },
   packages: async () => {
     const offerings = await sdk().default.getOfferings();
-    return (
-      (offerings.all.credits_v1 ?? offerings.current)?.availablePackages ?? []
-    ).map((pkg) => ({
+    return (offerings.all.credits_v1?.availablePackages ?? []).map((pkg) => ({
       identifier: pkg.identifier,
       storeProduct: pkg.product,
       native: pkg,
     }));
   },
-  active: async (sku) =>
-    (await sdk().default.getCustomerInfo()).activeSubscriptions.some(
-      (id) => id === sku || id.startsWith(`${sku}:`),
-    ),
-  purchase: async (pkg, oldSku, upgrade) => {
+  purchase: async (pkg) => {
     try {
       if (!pkg.native) throw new Error('Mağaza paketi doğrulanamadı.');
       const module = sdk();
       const result = await module.default.purchasePackage(
         pkg.native as PurchasesPackage,
-        null,
-        Platform.OS === 'android' && oldSku
-          ? {
-              oldProductIdentifier: oldSku,
-              replacementMode: upgrade
-                ? module.STORE_REPLACEMENT_MODE.WITH_TIME_PRORATION
-                : module.STORE_REPLACEMENT_MODE.DEFERRED,
-            }
-          : null,
       );
       if (!result.transaction?.transactionIdentifier)
         throw new PaymentPending();
@@ -114,8 +99,7 @@ export const billing = new BillingService(api, session, gateway, {
           Array.isArray(item.known) &&
           item.known.every((id: unknown) => typeof id === 'string') &&
           (item.transaction == null || typeof item.transaction === 'string') &&
-          (item.kind == null ||
-            (item.kind === 'subscription' && typeof item.plan === 'string')),
+          item.kind == null,
       )
     )
       throw new Error(

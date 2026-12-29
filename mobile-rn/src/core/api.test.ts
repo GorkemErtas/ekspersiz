@@ -6,7 +6,6 @@ const user: UserProfile = {
   id: 1,
   fullName: 'Deniz',
   email: 'deniz@example.com',
-  subscriptionPlan: 'FREE',
 };
 function reply(
   body: unknown,
