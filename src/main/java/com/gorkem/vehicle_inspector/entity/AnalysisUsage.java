@@ -38,24 +38,6 @@ public class AnalysisUsage {
     protected AnalysisUsage() {
     }
 
-    private AnalysisUsage(
-            User user,
-            LocalDateTime startedAt
-    ) {
-        this.user = user;
-        this.startedAt = startedAt;
-    }
-
-    public static AnalysisUsage forUser(
-            User user,
-            LocalDateTime startedAt
-    ) {
-        return new AnalysisUsage(
-                user,
-                startedAt
-        );
-    }
-
     public Long getId() {
         return id;
     }
