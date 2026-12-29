@@ -2,6 +2,13 @@ package com.gorkem.vehicle_inspector;
 
 import com.gorkem.vehicle_inspector.config.LegacyClientConfig;
 import com.gorkem.vehicle_inspector.controller.CreditController;
+import com.gorkem.vehicle_inspector.dto.response.AiAssistantEntitlementResponse;
+import com.gorkem.vehicle_inspector.dto.response.AnalysisQuotaResponse;
+import com.gorkem.vehicle_inspector.dto.response.AuthResponse;
+import com.gorkem.vehicle_inspector.dto.response.BillingOverviewResponse;
+import com.gorkem.vehicle_inspector.dto.response.BillingStatusResponse;
+import com.gorkem.vehicle_inspector.dto.response.UserResponse;
+import com.gorkem.vehicle_inspector.entity.AiAssistantAccessStatus;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.service.CreditWalletService;
 import com.gorkem.vehicle_inspector.service.UserLookup;
@@ -12,6 +19,8 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.handler.MappedInterceptor;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -69,6 +78,27 @@ class LegacyClientConfigTest extends InterceptorRegistry {
         mvc.perform(get("/api/v1/credits").principal(auth).header("X-Workspace", "BUSINESS"))
                 .andExpect(status().isForbidden());
         verify(wallet, times(2)).account(user);
+    }
+
+    @Test void releasedClientCanReadCreditOnlyResponses() {
+        var json = JsonMapper.builder().build();
+        var login = json.valueToTree(new AuthResponse("token", "Bearer", 3600L, 1L, "User", "user@example.com"));
+        var profile = json.valueToTree(new UserResponse(1L, "User", "user@example.com"));
+        assertEquals("FREE", login.path("subscriptionPlan").asString());
+        assertEquals("FREE", profile.path("subscriptionPlan").asString());
+        assertEquals(1, login.path("userId").asLong());
+        assertEquals(1, profile.path("id").asLong());
+
+        var billing = json.valueToTree(new BillingOverviewResponse(new BillingStatusResponse("customer", "VERIFIED")));
+        assertEquals("customer", billing.at("/status/billingCustomerId").asString());
+        assertEquals("FREE", billing.at("/status/currentPlan").asString());
+        assertTrue(billing.path("plans").isArray());
+        assertTrue(billing.path("plans").isEmpty());
+
+        var assistant = json.valueToTree(new AiAssistantEntitlementResponse(AiAssistantAccessStatus.ACTIVE, true, 2, null));
+        assertTrue(assistant.path("canAsk").asBoolean());
+        assertEquals(2, assistant.path("remainingToday").asInt());
+        assertEquals(1, json.valueToTree(new AnalysisQuotaResponse(1)).path("remaining").asLong());
     }
 
     @Test void removedEndpointsAreExplicitlyRetired() throws Exception {
