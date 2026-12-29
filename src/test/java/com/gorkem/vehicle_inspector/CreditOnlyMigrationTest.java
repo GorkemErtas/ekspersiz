@@ -63,6 +63,15 @@ class CreditOnlyMigrationTest {
         blocked();
     }
 
+    @Test void blocksUnexpiredPurchaseIntentAndPreservesItForReconciliation() {
+        jdbc.update("""
+            INSERT INTO credit_purchase_intents(id, customer_id, product_id, account_id, created_at, expires_at)
+            VALUES(gen_random_uuid(), gen_random_uuid()::text, 'eksper_analysis_1', 'user:8001', now(), now()+interval '30 days')
+            """);
+        blocked();
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credit_purchase_intents", Integer.class));
+    }
+
     @Test void blocksPendingAttribution() {
         jdbc.update("UPDATE credit_purchases SET attribution_pending=true");
         blocked();
