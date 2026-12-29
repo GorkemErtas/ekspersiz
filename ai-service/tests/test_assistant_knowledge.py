@@ -21,6 +21,11 @@ class KnowledgeCorpusTest(unittest.TestCase):
             self.assertEqual("APP_HELP", source.category)
             content = source.path.read_text(encoding="utf-8")
             self.assertNotRegex(content.lower(), r"business|şirket hesabı|çalışma alanı")
+            self.assertNotRegex(content.casefold(), r"abonelik|plus ve pro|dönem hakkı|aktif plan")
+            if source.slug == "ekspersiz-app-guide":
+                self.assertIn("tek seferlik", content)
+                self.assertIn("kalıcıdır", content)
+                self.assertIn("Satın Almaları Geri Yükle", content)
             chunks = chunker.chunk(KnowledgeDocument(source.slug, source.slug, source.category, content))
             self.assertTrue(chunks)
             self.assertTrue(all(c.content.strip() for c in chunks))
