@@ -39,6 +39,31 @@ class DependencyAuditTests(unittest.TestCase):
             ("PyPI", "pydantic", "2.13.4"),
         ])
 
+    def test_source_archive_is_audited_by_resolved_version_and_commit(self):
+        revision, digest = "a" * 40, "b" * 64
+        source = f"example @ https://codeload.github.com/org/repo/tar.gz/{revision}#sha256={digest}"
+        (self.root / "ai-service/requirements-runtime.txt").write_text(source, encoding="utf8")
+        report = {"install": [{"metadata": {"name": "example", "version": "1.2.dev0"},
+                               "download_info": {"archive_info": {"hashes": {"sha256": digest}}}}]}
+        with patch.object(audit.subprocess, "check_output", return_value=json.dumps(report)) as pip:
+            packages = audit.packages()
+            self.assertIn(source, pip.call_args.args[0])
+        self.assertIn(("PyPI", "example", "1.2.dev0"), packages)
+        self.assertIn(("Git", "example", revision), packages)
+        with patch.object(audit.urllib.request, "urlopen", return_value=io.BytesIO(b"{}")) as client:
+            audit.fetch(("Git", "example", revision))
+            self.assertEqual(json.loads(client.call_args.args[0].data), {"commit": revision})
+
+    def test_unpinned_or_mismatched_sources_fail_closed(self):
+        source = "example @ https://codeload.github.com/org/repo/tar.gz/" + "a" * 40
+        with self.assertRaises(ValueError):
+            audit.source_packages(source)
+        report = {"install": [{"metadata": {"name": "example", "version": "1.2.dev0"},
+                               "download_info": {"archive_info": {"hashes": {"sha256": "b" * 64}}}}]}
+        with patch.object(audit.subprocess, "check_output", return_value=json.dumps(report)):
+            with self.assertRaises(ValueError):
+                audit.source_packages(source + "#sha256=" + "c" * 64)
+
     def test_resolved_python_transitives_are_still_audited(self):
         (self.root / "target/security-python-resolved.json").write_text(
             json.dumps([{"name": "anyio", "version": "4.12.0"}]), encoding="utf-16")

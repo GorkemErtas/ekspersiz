@@ -11,10 +11,32 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import urllib.request
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def source_packages(requirement):
+    # Resolve the real version from the hash-verified archive and audit its Git revision too.
+    source = re.fullmatch(
+        r"([\w.-]+) @ https://codeload.github.com/[\w.-]+/[\w.-]+/tar.gz/"
+        r"([a-f0-9]{40})#sha256=([a-f0-9]{64})", requirement)
+    if not source:
+        raise ValueError("Unsupported or unpinned Python source requirement")
+    name, revision, digest = source.groups()
+    report = subprocess.check_output([
+        sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed",
+        "--no-deps", "--quiet", "--report", "-", requirement
+    ])
+    [item] = json.loads(report)["install"]
+    metadata = item["metadata"]
+    if (metadata["name"].casefold() != name.casefold()
+            or item["download_info"]["archive_info"]["hashes"]["sha256"] != digest):
+        raise ValueError("Python source package identity mismatch")
+    return [("PyPI", name, metadata["version"]), ("Git", name, revision)]
 
 
 def packages():
@@ -31,6 +53,8 @@ def packages():
             match = re.match(r"([\w.-]+)(?:\[[^]]+\])?==([^\s;]+)", line)
             if match:
                 found.add(("PyPI", match[1], match[2]))
+            elif line.strip() and not line.lstrip().startswith(("#", "-r ")):
+                found.update(source_packages(line.strip()))
     resolved = ROOT / "target/security-python-resolved.json"
     if resolved.exists():
         raw = resolved.read_bytes()
@@ -41,7 +65,8 @@ def packages():
 
 def fetch(package):
     ecosystem, name, version = package
-    payload = {"package": {"ecosystem": ecosystem, "name": name}, "version": version}
+    payload = ({"commit": version} if ecosystem == "Git" else
+               {"package": {"ecosystem": ecosystem, "name": name}, "version": version})
     try:
         advisories = {}
         while True:
