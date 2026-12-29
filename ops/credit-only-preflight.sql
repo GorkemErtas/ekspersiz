@@ -1,0 +1,35 @@
+-- Read-only review of V23 data. Run again after draining all writers.
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1;
+SELECT 'user_rights' AS category, count(*) AS blockers FROM users
+WHERE subscription_plan <> 'FREE' OR subscription_expires_at > CURRENT_TIMESTAMP
+UNION ALL SELECT 'billing_obligations', count(*) FROM billing_subscriptions
+WHERE status NOT IN ('NONE','EXPIRED') OR auto_renewing OR current_period_ends_at > CURRENT_TIMESTAMP
+UNION ALL SELECT 'assistant_rights', count(*) FROM ai_assistant_access
+WHERE subscription_expires_at > CURRENT_TIMESTAMP OR (subscription_started_at IS NOT NULL AND subscription_expires_at IS NULL) OR trial_expires_at > CURRENT_TIMESTAMP
+UNION ALL SELECT 'periodic_wallets', count(*) FROM credit_wallets WHERE periodic <> 0 OR period_active
+UNION ALL SELECT 'reservations', count(*) FROM credit_reservations WHERE state = 'RESERVED' OR periodic <> 0
+UNION ALL SELECT 'assistant_reservations', count(*) FROM ai_assistant_quota_reservations WHERE status = 'RESERVED'
+UNION ALL SELECT 'period_history', count(*) FROM credit_subscription_periods
+UNION ALL SELECT 'receipt_history', count(*) FROM credit_subscription_receipts
+UNION ALL SELECT 'cutover_rights', count(*) FROM credit_subscription_cutover_rights
+UNION ALL SELECT 'legacy_allocations', count(*) FROM credit_subscription_legacy_allocations
+UNION ALL SELECT 'period_identity', count(*) FROM credit_subscription_period_identity
+UNION ALL SELECT 'leases', count(*) FROM billing_reconciliation WHERE lease_until > clock_timestamp()
+UNION ALL SELECT 'open_intents', count(*) FROM credit_purchase_intents WHERE expires_at > CURRENT_TIMESTAMP
+UNION ALL SELECT 'pending_attribution', count(*) FROM credit_purchases WHERE attribution_pending
+UNION ALL SELECT 'capacity', count(*) FROM (
+    SELECT v.user_id FROM vehicles v LEFT JOIN credit_wallets w
+      ON w.account_id = 'user:' || v.user_id AND w.resource = 'SLOT'
+    WHERE NOT v.archived GROUP BY v.user_id, w.permanent, w.debt
+    HAVING count(*) > 1 + GREATEST(0, COALESCE(w.permanent - w.debt, 0))
+) over_capacity;
+SELECT resource, count(*), sum(permanent), sum(debt) FROM credit_wallets GROUP BY resource;
+SELECT environment, refunded, count(*), sum(quantity) FROM credit_purchases GROUP BY environment, refunded;
+SELECT count(*) AS purchases_missing_store_evidence FROM credit_purchases
+WHERE environment = 'PRODUCTION' AND account_id IS NOT NULL AND quantity > 0
+  AND (store IS NULL OR store_purchased_at IS NULL);
+SELECT count(*) AS historical_billing_records FROM billing_subscriptions;
+SELECT count(*) AS vehicles FROM vehicles;
+ROLLBACK;

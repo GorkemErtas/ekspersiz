@@ -22,7 +22,7 @@ Ekran görselleri önceki Flutter sürümünün tarihsel örnekleridir; güncel 
 - **Araç yönetimi:** Araç profilleri, kilometre/bakım kayıtları, muayene ve bakım hatırlatmaları, birleşik araç geçmişi.
 - **AI Asistan:** Araç, bakım ve muayene soruları; uygulama bilgi tabanı; yetkili kullanıcının araç, hasar ve hatırlatma kayıtları; Türkçe sesli giriş.
 - **Entegrasyonlar:** Yakındaki servisler (Google Maps/Places), uygulama içi ve FCM bildirimleri, e-posta/Google ile giriş.
-- **Krediler ve Paketler** — Kalıcı analiz ve asistan kredileri, araç slotları ve mevcut abonelikler RevenueCat doğrulamasıyla yönetilir.
+- **Krediler ve Paketler** — Kalıcı analiz ve asistan kredileri, kalıcı ek araç slotları RevenueCat doğrulamasıyla yönetilir.
 
 ## Sistem mimarisi
 
@@ -100,7 +100,7 @@ Fiyat hesaplaması yalnızca Gemini'nin görsel bulguları, önerilen işlem, ar
 
 - **Kimlik ve yetki** — JWT, Spring Security, BCrypt, Google ID token doğrulaması ve kayıt sahipliği denetimi.
 - **AI veri izolasyonu:** LLM'e doğrudan veritabanı erişimi verilmez; kullanıcıya özel sorgular sunucu tarafında yetkilendirilir. Kaynak metinleri ve sohbet geçmişi güvenilmeyen girdi kabul edilir.
-- **Ödeme ve kota:** RevenueCat doğrulama/senkronizasyonu, mükerrer işlem koruması, plan geçerlilik kontrolü ve eşzamanlı AI soru rezervasyonları.
+- **Ödeme ve kota:** RevenueCat doğrulama/senkronizasyonu, mükerrer işlem koruması, kredi bakiyesi ve eşzamanlı AI soru rezervasyonları.
 - **Veri yönetimi:** Flyway şema sürümleme, görsel yükleme doğrulaması, sürümlü bilgi tabanı ingest süreci ve tutanaklar için SHA-256 içerik özeti.
 
 ## Maliyet ve ölçeklenebilirlik yaklaşımı
@@ -128,10 +128,10 @@ Fiyat hesaplaması yalnızca Gemini'nin görsel bulguları, önerilen işlem, ar
 ## Hesap ve kullanım hakları
 
 Her kullanıcı kendi araçlarını, raporlarını, hatırlatıcılarını ve satın alımlarını yönetir.
-Kalıcı ve dönemlik bakiyeler aynı `user:{id}` hesabında ayrı tutulur.
-Aktif PLUS ve PRO aboneliklerinin dönem hakları korunur.
+Her kullanıcının `user:{id}` hesabında analiz kredileri, asistan kredileri ve kalıcı ek araç slotları ayrı izlenir.
+Krediler tek seferlik satın alınır. Aylık yenileme yoktur.
 
-[Kredi sistemi](docs/billing/CREDIT_SYSTEM.md) · [Geçiş ve yayın planı](BUSINESS_REMOVAL_REPORT.md)
+[Kredi sistemi](docs/billing/CREDIT_SYSTEM.md) · [Geçiş ve yayın planı](docs/billing/CREDIT_ONLY_ROLLOUT.md)
 
 ## Geliştirme ve test
 

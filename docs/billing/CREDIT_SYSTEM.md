@@ -46,12 +46,10 @@ değiştirmeyin. Consumable ürünlere kalıcı subscription entitlement bağlam
 3. Vergi ve uygunluk bilgilerinin uygulamanın gerçek niteliğine göre yapılandırılması gerekir.
 4. **Satın alma seçeneği** oluştururken örnek seçenek kimliği `buy`; satın alma türü **Satın alma (Buy)** olmalı, **Kiralama (Rent)** seçilmemeli. Tekli SKU zaten adet kadar kredi verir: "Miktarlar ve sınırlar" üzerinden ayrıca çoklu adet satışı açılmaz.
 5. Bölge Türkiye, para birimi TRY; ürünün tablodaki ilgili **toplam fiyatı** girilir. Fiyatı ve bölgesel kullanılabilirliği gözden geçirip satın alma seçeneğini etkinleştirin.
-6. RevenueCat ürün kataloğuna **store product ID** üzerinden içeri aktarın; current offering'e **custom package ID = aynı tam SKU** olacak şekilde ekleyin. Tüketilebilir paketlere subscription/lifetime entitlement bağlamayın.
+6. RevenueCat ürün kataloğuna **store product ID** üzerinden içeri aktarın; `credits_v1` offering'ine **custom package ID = aynı tam SKU** olacak şekilde ekleyin. Tüketilebilir paketlere subscription/lifetime entitlement bağlamayın.
 7. Bütün SKU'lar hazır olsa bile gerçek kullanıcıların yeni satın alma ekranına ulaşabilmesi için güncel backend, webhook ve mobil sürümün birlikte doğrulanması gerekir; ürünleri kurmak tek başına krediyi teslim etmez.
 
 Yeni modelde **ürün kimliği**, **satın alma seçeneği kimliği** ve **RevenueCat package kimliği** ayrı kavramlardır; uygulamanın beklediği ilk ve üçüncü kimlik yukarıdaki SKU'dur.
-
-Mevcut aboneler için mağazanın fiyat değişikliği/onay sürecini ayrıca yönetin.
 
 RevenueCat custom App User ID backend'in kalıcı `billing_customer_id` UUID'sidir;
 e-posta veya cihaz ID'si değildir. Restore davranışını **Keep with original App
@@ -82,10 +80,12 @@ uygulama başarı mesajı yerine bekleme mesajı gösterir; yeniden açılışta
 ## Tüketim ve veri bütünlüğü
 
 Her kullanıcı için `credit_accounts` içinde tek bir `user:{id}` anahtarı vardır.
-`credit_wallets` her kaynak için kalıcı, dönemlik ve iade borcu bakiyelerini tutar.
+Her hesabın bir araç slotu vardır. Ek slotlar, analiz ve asistan kredileri kalıcıdır.
+Kullanılabilir bakiye, kalıcı kredilerden iade borcu düşüldükten sonra sıfırın altına inmez.
+`credit_wallets` her kaynak için kalıcı kredi ve iade borcu bakiyelerini tutar.
 Satın alma niyeti, doğrulanmış müşteri, ürün ve işlem kimliğiyle eşleştirilir.
 İade özgün işlemin hesabına uygulanır. Tekrar gönderilen bildirimler yeni hak vermez.
-V23 geçişi için [yayın planını](../../BUSINESS_REMOVAL_REPORT.md) izleyin.
+V24 için [geçiş planını](CREDIT_ONLY_ROLLOUT.md) izleyin.
 
 `CreditWalletService` kısa transaction içinde hesap satırını kilitler. Aynı
 kullanıcının eşzamanlı pahalı istekleri advisory lock + aktif rezervasyonla
@@ -103,9 +103,7 @@ isteyen, yetersiz kanıtlı veya teknik hatalı yanıt rezervasyonu bırakır.
 
 Rezervasyon 10 dakika geçerlidir. Her hesap işleminde süresi dolan rezervasyonlar
 serbest bırakılır; cron veya Railway uyanıklığı gerekmez. Eski worker'ın geç
-tamamlaması token ve rapor deneme kimliğiyle engellenir. Dönemlik iadeler sadece
-aynı geçerli döneme döner. Yeni dönem bütçesi bir defa tanımlanır,
-kalan dönem kredileri devretmez. İptal, geçerli ödenmiş dönemi erken kapatmaz.
+tamamlaması token ve rapor deneme kimliğiyle engellenir.
 
 ## Başlangıç kredileri ve cihaz doğrulaması
 
@@ -142,342 +140,11 @@ rotasyonu önceki claim'leri geçersizleştirir: geçmiş anahtarlarla geçiş t
 değiştirmeyin. Saklama süresi, açıklama metni ve KVKK dayanağı ürünün veri sorumlusu
 tarafından belirlenmelidir; bu teknik uygulama hukuki uygunluk onayı değildir.
 
-## Kredi cüzdanına geçiş ve mevcut abonelikler
+## Uzlaştırma
 
-`V14__credit_wallets.sql`, V1–V13 dosyalarını değiştirmez. Eski satın alınmış
-analiz bakiyesini ve transaction ID'lerini taşır; restore ile yeniden kazanç
-engellenir. Mevcut araçları silmez; kapasite fazlasını kalıcı ek slot olarak korur.
-Aktif PLUS/PRO kullanıcılarının kalan analiz ve ücretli dönem asistan hakları
-bir defa aktarılır. Geçerli eski planların mağaza yenilemeleri de ödenmiş süre
-boyunca desteklenir; katalogdan yeni PLUS/PRO satışı kaldırılmıştır. Store Console
-ve RC offering'de yeni satışları kapatın, mevcut abonelikleri kullanıcıdan habersiz
-iptal etmeyin. Yönet/iptal bağlantısı uygulamada korunur.
+Doğrulanmış webhook ve sunucu tarafı RevenueCat sorgusu aynı işlem defterini kullanır. Güncel satın alma durumunu doğrulamak için gerekli RevenueCat V2 proje kimliği ve sunucu anahtarı eksikse doğrulanamayan iade durumu korunur. REVENUECAT_PROJECT_ID ve REVENUECAT_V2_SECRET_API_KEY yalnızca backend ortamında tanımlanır. Sahibi veya mağaza kanıtı eksik kayıtlar için hak oluşturmayın. Operatör incelemesinde mevcut kayıtları sağlayıcı verileriyle karşılaştırın.
 
-Önceki FREE aylık haklar yeniden üretilmez; mevcut hesapların başlangıç hakkı da
-aynı güvenli cihaz claim'inden bir kere değerlendirilir.
-
-V23 öncesinde [geçiş kontrollerini ve yayın planını](../../BUSINESS_REMOVAL_REPORT.md)
-uygulayın. Eski yazıcılar durdurulmadan şemayı değiştirmeyin. Lisans test hesabıyla
-aynı tüketilebilir ürünün iki ayrı alımını, gecikme, iptal, iade, geri yükleme,
-hesap değişimi, eşzamanlı kullanım ve cihaz doğrulamasını deneyin.
-
-## V19 ve V20 kredi bütünlüğü geçişi
-
-Bu geçiş normal bir rolling deployment olarak uygulanmamalıdır. Eski backend
-hesap bazındaki `credit_wallets.periodic` alanını harcar; yeni backend ayrıca
-global `credit_subscription_periods` sayacını harcar. Şema genişlemesinin eski
-SQL'i çalıştırabilmesi, iki writer'ın finansal olarak uyumlu olduğu anlamına gelmez.
-Eski sürümün yeni sayacı bilmeden yaptığı tüketim, global bütçeden düşmez.
-V19'daki yerel bakiye snapshot'ından sonra eski tahsis/expiry yazıları da snapshot'ı
-geçersizleştirebilir. Bu nedenle eski writer'lar **V19 başlamadan önce** durmalıdır.
-
-### RevenueCat sözleşmesi ve eksik metadata
-
-İstemci `GET /v1/subscribers/{app_user_id}` kullanır. 29 Kasım 2026'da incelenen
-[resmi v1 OpenAPI sözleşmesi](https://www.revenuecat.com/docs/redocusaurus/openapi-v1-customer-info-model.yaml)
-subscription `store_transaction_id` alanını tanımlar. Resmi
-[Customer Info örnekleri](https://www.revenuecat.com/docs/api-v1/customer-info-model)
-Google renewal Order ID'sini ve Apple transaction ID'sini içerir; Apple örneğinde
-JSON sayı da kullanılır. İstemci sayı/string kimlikleri kayıpsız metne dönüştürür.
-V1 şemasında bu alan için `required` garantisi yoktur. V1 yanıtında
-`original_transaction_id` varlığına dayanılmaz; bu alan tek başına dönem kimliği sayılmaz.
-
-Apple'ın [transactionId sözleşmesi](https://developer.apple.com/documentation/appstoreserverapi/transactionid)
-ham işlem kimliğinin restore sırasında da değişebildiğini belirtir. Bu nedenle
-tek başına yeni bir işlem kimliği yeni ücretli dönem kanıtı sayılmaz. Doğrulanmış
-`INITIAL_PURCHASE`/`RENEWAL` webhook'larının abonelik kökü ve dönem eşlemesi,
-API'nin doğruladığı işlem/ürün/tarih ile birleştirilir; aynı kök ve ücretli dönem
-farklı Apple restore kimliklerinde aynı global bütçeyi kullanır. Yenilemenin
-yeni dönem başlangıcı ayrı bütçedir. Apple'da kimlik değişmiş, kök kanıtı
-eksikse mevcut dönemle çakışma açık uzlaştırma hatasıyla durur; yeni kota
-üretilmez. V1'de her restore için bu kök metadata'sının geleceği varsayılmaz.
-Bu uç durumda otomatik restore'un tamamlanması sağlayıcıdan doğrulanmış
-webhook/export kimlik kanıtı gerektirebilir. Timestamp tek başına sahiplik veya
-abonelik kökü ataması için kullanılmaz.
-
-Seçilen production aboneliğinde doğrulanmış dönem/mağaza kimliği yoksa sync
-`502` verir ve transaction geri alınır; müşteriye sessizce `VERIFIED` ve sıfır
-kredi verilmez. Aynı ürün, mağaza, ortam ve başlangıç için önceden doğrulanmış
-kimlik korunabilir. Mevcut yerel banka bakiyesi silinmez. Yeni dönem için kimlik
-uydurulmaz: sağlayıcı metadata arızası çözülene kadar yeni tahsis bekleyebilir.
-
-Consumable yanıtında `refunded_at` alanının yokluğu, açık `null` değerinden ayrı
-tutulur. Eksik alan iadenin geri alındığını kanıtlamaz. Yerelde refunded olan
-satın alım için tarihli v1 yanıtı açıkça unrefunded durumu bildirmiyorsa,
-[v2 salt-okuma purchase araması](https://www.revenuecat.com/docs/api-v2/purchase)
-manuel sync sırasında aynı mağaza işlem kimliği ve ortamında `owned` durumunu
-doğrular. Webhook/TRANSFER işlemine ek v2 ağ çağrısı eklenmez. `refunded`,
-kimlik/ortam uyuşmazlığı, belirsiz sonuç, eksik tarih veya yetki/sağlayıcı hatası
-reversal kredisi oluşturmaz. Satın alma ilk sahibinde kalır. API isteği sürerken
-kaydedilmiş daha yeni yerel refund, eski snapshot ile geri alınamaz. API gözlem
-zamanı gerçek webhook olay sırasından ayrı saklanır; geç gelen gerçek refund'u
-bastırmaz. Önceki API snapshot'ı yeni refund'u tekrar geri alamaz.
-
-V2 fallback için operatörün gelecekte, ayrı yetkilendirilmiş kurulumda sağlaması
-gereken backend değişkenleri `REVENUECAT_PROJECT_ID` ve
-`REVENUECAT_V2_SECRET_API_KEY`'dir. Anahtar yalnızca
-`customer_information:purchases:read` yetkisine ihtiyaç duyar. V1 anahtarı v2'de
-kullanılmaz; [resmi v2 kimlik doğrulaması](https://www.revenuecat.com/docs/api-v2)
-ayrı v2 anahtarı ister. Kod bu ayarlar yokken dış çağrı yapmaz; doğrulanamayan
-reversal için `PURCHASE_RECONCILIATION_PENDING` bildirir ve kredi/borcu korur.
-Bu durum doğrulanmış abonelik yenilemesini veya bağımsız yeni satın alımın
-teslimini engellemez. API bu durumu mevcut string alanında bildirir; mevcut mobil
-ödeme akışı tekrar ödeme açmaz ve teyitsiz reversal kredisi alamaz.
-Bu görevde canlı değişken değerleri okunmadı ve yapılandırma değiştirilmedi.
-Normal subscription/consumable akışı ve imzalı
-webhook reversal'ı v2 kurulumuna bağımlı değildir.
-
-### Cutover öncesi aktif müşteriler
-
-V19 değiştirilmez. V20, o anda aktif production aboneliği olan yerel canonical
-müşteri/plan/dönem için ilk tahsis hakkını snapshot'lar. Aynı dönem için wallet
-başlangıcı veya eski tahsis ledger anahtarı varsa hak önceden verilmiş sayılır;
-sıfır bakiye yeniden doldurulmaz. Hiç tahsis almamış aktif müşteri, aynı müşteri
-ve dönem sunucudan doğrulandığında global bütçeyi bir kez açabilir.
-Sandbox üyeliği bağımsız bir ücretli kişisel hakkı silmez; sandbox abonelikleri
-production snapshot'ına dahil edilmez.
-
-Başka hesapta aynı başlangıca ait henüz receipt kimliğine bağlanmamış eski tahsis
-kanıtı varsa ilk tam kota otomatik verilmez. Bu benzerlik sahiplik kanıtı sayılmaz;
-müşterileri birleştirmek yerine açık uzlaştırma hatası üretilir. Doğrulanmış eski
-kalan banka bağlanınca hedef hesap aynı global kalanı kullanır. Bu muhafazakâr
-kontrol bağımsız iki satın alımın aynı başlangıç zamanına sahip olduğu durumlarda
-da önce kanıtın tamamlanmasını gerektirebilir; bakiye ve borç değiştirilmez.
-
-Önceden verilmiş yerel kredi ve tutulan rezervasyonlar bir kez global döneme
-bağlanır. Başka hesaba restore aynı global kalanı görür. Önceki tüketimler,
-kalıcı kredi ve borç korunur. Receipt sahibi veya tarihsel aktarım eşleşmesi
-kanıttan çıkarılamıyorsa kullanıcılar tarih/ürün benzerliğine göre birleştirilmez.
-Kaynağı doğrulanamayan eski transferler destek incelemesi/kanıtlı uzlaştırma
-gerektirebilir; henüz claim edilmemiş kaynak hakkı başka bir kişiye tahminle verilmez.
-
-### Railway için gözlenen durum
-
-29 Kasım 2026 salt-okuma servis metadata'sı: backend kaynağı
-`GorkemErtas/ekspersiz:master`, `checkSuites=false`, Railpack V3, tek SFO replica,
-`sleepApplication=true` ve `/data/uploads` volume mount'u. Dönen deploy config'de
-healthcheck ve özel overlap/drain ayarı yok. Değişken değerleri okunmadı.
-V2 project/key değişken adları doğrudan servis değişken listesinde görünmedi;
-shared/inherited yapılandırma bu gözlemle doğrulanmış sayılmaz.
-
-[Railway healthcheck](https://docs.railway.com/deployments/healthchecks) trafiği
-yeni sürüme geçirmeden hazır olmayı bekler; startup Flyway'ın eski writer
-çalışırken başlamasını engelleyen DB bariyeri değildir. Aynı volume'a bağlı
-deployments için platform eşzamanlı mount'u önlese de bu, diğer service/worker'ları
-ve devam eden DB işlemlerini kapsayan bir finansal writer fence olarak kabul
-edilmemelidir. Sadece overlap süresini sıfırlamak da bu bariyeri sağlamaz.
-[Draining süresi](https://docs.railway.com/deployments/troubleshooting/slow-deployments)
-ve tüm writer envanteri ayrıca doğrulanmalıdır.
-
-### Güvenli deployment prosedürü
-
-Aşağıdaki adımlar gelecekte yetkili operatör tarafından uygulanmalıdır; bu PR
-incelemesinde hiçbir production adımı çalıştırılmadı.
-
-1. **Merge öncesi kapı:** Railway master otomatik deploy tetikleyicisini operatör
-   kontrolüne alın. `checkSuites=false` nedeniyle yeşil PR kontrollerinin otomatik
-   bir yayın bariyeri olduğunu varsaymayın. Test edilmiş commit/image digest'ini
-   sabitleyin. V2 fallback gerekiyorsa salt-okuma anahtarını güvenli kanaldan
-   hazırlayın; anahtarı PR, komut çıktısı veya loga koymayın.
-2. Ayrı bir staging DB'de anonimleştirilmiş temsili veriyle V18 → V19 → V20,
-   aktif/ilk tahsissiz/harcanmış dönem, grace ve refund senaryolarını deneyin.
-   Restore edilebilir yedek, retention ve point-in-time recovery durumunu
-   doğrulayın; migration kilit süresini veri hacmine göre ölçün.
-3. Bakım penceresi açın. Finansal istekleri ve webhook girişini geçici `503` ile
-   durdurun; webhook'ları `200` ile düşürmeyin. Provider retry/replay planını ve
-   belirsiz store işlemleri için yeniden sync yolunu hazırlayın. Eski backend'in
-   bütün replica/region'larını, doğrudan/private girişlerini ve finansal DB
-   yazabilen worker/cron'ları envanterden kontrol edin. Devam eden AI isteklerini
-   tamamlatın veya lease/timeout prosedürüyle sonlandırın.
-4. **Zorunlu bariyer:** Bütün eski writer process'lerini durdurun. Aktif eski
-   deployment, açık eski app DB oturumu/transaction veya tekrar başlayabilecek
-   otomatik job bulunmadığını platform envanteri ve DB oturum incelemesiyle
-   doğrulayın. Tek başına trafiği kesmek, replica sayısı veya healthcheck yeterli
-   kanıt değildir. Bu bariyer sağlanamıyorsa migration'ı başlatmayın.
-5. Sabitlenmiş yeni image'i bakım penceresinde başlatın; Flyway V19/V20 çalışsın.
-   V19 bir dosya olarak başarılı olduktan sonra V20 hatası V19'u geri almaz;
-   Flyway her migration'ı ayrı transaction'da uygular. `flyway_schema_history`
-   ve kolon/tablo doğrulamasında **iki sürümün de başarılı** olduğunu, yeni
-   commit'in çalıştığını ve eski process'lerin kapalı kaldığını kontrol edin.
-6. Bakım sürerken yeniden tahsis/borç/sahiplik değişikliği yaratmadan sayısal
-   bakiye ve rezervasyon korunumunu inceleyin. Provider okuma yetkisini ve
-   metadata tamlığını doğrulayın. Lisans/sandbox finansal senaryolarını production
-   bakiyelerine dokunmadan izole ortamda çalıştırın. Ardından yalnızca yeni
-   writer'larla trafiği açın; webhook replay ve kullanıcı sync işlemlerini
-   idempotent akıştan yürütün. `502` doğrulama hatası, `PURCHASE_RECONCILIATION_PENDING`, unreconciled dönem,
-   lock timeout ve tekrar eden webhook'ları izleyin; krediyi elle sıfırlamayın.
-
-### Rollback ve ihlal durumunda kurtarma
-
-- V19 başlamadan vazgeçilirse eski image normal şekilde kullanılabilir.
-- V19 veya V20 uygulanmışsa **Railway'den eski image'e normal rollback yapmayın**.
-  Schema ve ledger'ı koruyup V19/V20 uyumlu düzeltici image kullanın; bakım
-  bariyerini kaldırmadan sorunu giderin. Şema silme, Flyway repair, bakiye reset
-  veya eski credit_events replay'i kurtarma prosedürü değildir.
-- [Railway rollback](https://docs.railway.com/deployments/deployment-actions)
-  eski image ile özel değişkenleri de geri getirir. Eksik/eski v2 ayarını veya
-  eski writer davranışını geri getirebilir; finansal veri tabanı zamanı geri alınmaz.
-- Eski writer'ın V19 sonrası çalıştığı fark edilirse finansal trafiği yeniden
-  durdurun. Geçiş snapshot'ını güvenilir varsaymayın. Zaman aralığı, ledger,
-  rezervasyon, receipt ve webhook kanıtlarını koruyarak dönem bazında uzlaştırın;
-  sahiplik tahmin etmeyin veya tam kota dağıtarak farkı kapatmayın.
-- DB yedeğine dönüş son çaredir ve ayrı olay yönetimi/onay gerektirir. Store'da
-  gerçekleşmiş ödemeler DB restore ile geri alınmaz; yedekten sonra gelen
-  satın alma/refund/tüketimler korunup yeniden uzlaştırılmadan trafik açılmaz.
-
-### Ayrı takip gerektiren mevcut mobil CI kusuru
-
-PR #56'nın ilk mobil-runtime değişikliği koşumunda ana mobil kontroller ve
-Android/iOS JS export geçti, fakat
-[compatibility işi](https://github.com/GorkemErtas/ekspersiz/actions/runs/46287008525)
-`Native fingerprint could not be determined` hatasıyla durdu. Fingerprint
-uyuşmazlığı bulunmadı: workflow development/OTA-disabled config ile runtime
-fingerprint resolver'ını çağırıyordu ve kullanılabilir runtime üretilemiyordu.
-Güvenlik kontrolü doğru biçimde başarısız kaldı; gevşetilmedi veya atlatılmadı.
-
-İsteğe bağlı UI kartı bu billing PR'ından çıkarıldı. Mobil runtime kaynakları
-master ile aynıdır; yalnızca ödeme regresyon testi eklendi. Değişmeyen mevcut
-classifier bu kapsamı `none` olarak belirler; fingerprint/native build/publish
-işlerinin planlı atlanması, fingerprint doğrulaması geçti diye sunulmaz.
-Gelecekteki UI/OTA PR'ı için CI'ya aynı sentetik, yayın yapmayan fingerprint
-config'ini iki checkout'a da veren düzeltme ve gerçek karşılaştırma regresyonu
-eklenmeli; placeholder hash, guard'ın kapatılması veya classifier gevşetmesi
-kullanılmamalıdır. Bu görevde workflow, classifier ve fingerprint guard değişmedi.
-
-## Yerel doğrulama
-
-- `mvnw.cmd test`: backend unit/controller testleri.
-- `mvnw.cmd test -Dcredit.test.jdbc-url=jdbc:postgresql://127.0.0.1:55439/credit_system_test`
-  ayrı disposable PostgreSQL'de kredi migration/ledger/concurrency testlerini de çalıştırır.
-  Varsayılan test kullanıcısı `credit_test`; şifre boş, yalnızca yerel test cluster'ı.
-  Test kendi `credit_wallet_test` şemasını oluşturur ve kaldırır. V1–V23 uygulanır.
-  Yerel Windows cluster'ında pgvector olmadığından sadece testte vector alanı
-  REAL[] ile değiştirilir; üretim migration'ı değiştirilmez.
-- Mobil doğrulama için `mobile-rn` içinde `npm run typecheck`, `npm run lint` ve `npm test -- --runInBand` kullanın.
-- `InspectionPersistenceTest` ayrı bir `inspection.test.jdbc-url` gerektirir.
-- [Güncel doğrulama kaydı](../../BUSINESS_REMOVAL_REPORT.md) çalıştırılan testleri ve eksikleri listeler.
-
-## V21 — RevenueCat uzlaştırması (29 Kasım 2026)
-
-Bu değişiklik production üzerinde çalıştırılmadı. Kullanıcının verdiği bilgiye göre
-bugüne kadar gerçek ücretli abonelik/paket satışı yok ve mevcut kullanıcılar Free.
-V1–V20 değişmez; V21 bakiye, borç, satın alma sahibi veya dönem tahsisini değiştirmez.
-Yeni tablolar iş sırası/lease/hız sınırı içindir. Eski satın almaların mağaza ve tarih
-metadata'sı tahmin edilmez; yalnızca doğrulanmış API/webhook verisiyle doldurulur.
-
-Akış: kısa transaction içinde canonical kullanıcı + 90 saniyelik lease alınır;
-RevenueCat V1/V2 çağrıları transaction ve finansal kilitler dışında yapılır; ikinci
-kısa transaction kullanıcıyı tekrar yükleyip lease, revision, son provider snapshot
-ve webhook zamanını denetler. Webhook sırasında gelen yeni bilgi eski fetch'i
-geçersiz kılar. Finansal uygulama, dönem kimliği, ilk sahip, kredi/borç mahsuplaşması
-ve ledger idempotency kontrollerini aynı transaction içinde korur. Transaction
-içinden sync/webhook başlatılması reddedilir; HTTP katmanında da ayrı kontrol vardır.
-
-Webhook önce olay kaydını ve yeniden deneme niyetini atomik kaydeder. Consumable
-olayları aynı transaction içinde ledger'a uygulanır. Abonelik sinyalinin API
-doğrulaması bundan sonra yapılır. Provider hatasında kayıtlı sinyal kaybolmaz;
-webhook ACK'si aboneliğin o anda değiştiği anlamına gelmez. Geçersiz auth/payload
-bu kabul yoluna giremez. API başarısızlığı veya tarihsiz/eski snapshot, geçerli
-aboneliği iptal etmez ve mevcut finansal durumu değiştirmez.
-
-Arka plan işi mevcut Spring scheduler altyapısında ayrı tek thread kullanır.
-Varsayılan başlangıç/bekleme 60 saniye, batch en fazla 5 müşteri, batch için yeni
-müşteri başlatma bütçesi 45 saniyedir; başlayan son bounded HTTP işlemi bunu
-aşabilir. Aktif/yakın geçmişteki production abonelikleri ve production satın alma
-kayıtları seçilir. Free kullanıcı tablosu taranmaz; başarısız Free manuel sync'i
-kendiliğinden arka plan adayına dönüşmez. Sandbox sinyalleri manuel/webhook
-doğrulamasını sürdürebilir, sandbox abonelik/paketleri periyodik production
-aday listesine alınmaz. Mevcut allowlist ve canonical sahiplik kontrolleri korunur.
-
-Abonelikler normalde 6 saatte bir, ücretli/grace sınırı yaklaşıyorsa sınırdan
-yaklaşık 1 dakika sonra kontrol edilir (en az 5 dakika aralık). Süresi bitmiş
-abonelikler dönem sonundan itibaren 30 gün, production webhook'la değişen
-hesaplar sinyalden itibaren 30 gün izlenir. Bilinen production paketleri günlük
-kontrol edilir; eksik V2 doğrulaması exponential backoff ile yeniden kontrol oluşturur.
-Fetch başına en fazla 3 V2 satın alma sorgusu yapılır; deneme tarihi sıralaması
-tek bir başarısız kaydın diğer kayıtları sürekli engellemesini önler.
-
-Replica'lar PostgreSQL lease'i ve ortak saniyede en fazla bir HTTP başlangıcı
-sınırını paylaşır. Her replica'da en fazla 2 eşzamanlı provider isteği ve yeniden
-kullanılan JDK HttpClient havuzu vardır. Bağlantı timeout'u 3, istek timeout'u
-8 saniyedir. IO/500/502/503/504 için en fazla 2 deneme; 401/403 için retry yoktur.
-429, Retry-After saniyesi boyunca ortak cooldown oluşturur (başlık yoksa 60 sn).
-V2 sorgularına başlanması için ayrıca 20 saniyelik fetch bütçesi vardır.
-Kalıcı iş hataları 60 saniyeden başlayan exponential backoff + jitter ile
-en fazla 6 saate çıkar. Bekleme sırasında DB bağlantısı veya transaction tutulmaz.
-
-`billing_reconciliation` logları tamamlanan/hatalı/ertelenen iş, gecikmiş iş sayısı,
-en eski gecikme, metadata eksiği ve batch süresini içerir. Kullanıcı, e-posta,
-provider customer/transaction ID, token veya provider gövdesi eklenmez. Aynı
-sayaç/gauge'lar yerel platform JMX üzerinde
-`com.gorkem.vehicle_inspector:type=BillingReconciliation` adıyla erişilebilir.
-Yeni public HTTP metrics endpoint'i veya uzak JMX portu açılmaz. Railway'de bu
-sayaçların/logların toplanması ve alarm yönlendirmesi bu PR ile doğrulanmış değildir.
-Operatör için öneri: ardışık hatalar, 15 dakikayı aşan due lag, büyüyen pending
-ve sıfırdan büyük metadata_pending için alarm; bu eşikler deployment sonrası
-gerçek trafik hacmiyle doğrulanmalıdır. Sayaçlar process restart'ında sıfırlanır.
-
-Sınırlar: webhook'u da SDK/manual sync'i de hiç ulaşmayan ilk satın alma/transfer
-alıcısını, bütün Free kullanıcıları sorgulamadan keşfetmek mümkün değildir.
-Bilinen eski hesap ve satın alma kayıtları uzlaştırılır; bilinmeyen yeni alıcı
-canonical SDK sync'i veya RevenueCat webhook replay'iyle keşfedilir. V1'de olmayan
-paketlerin refund/reversal kontrolü doğrulanmış store metadata'sı ve V2
-`customer_information:purchases:read` yetkisi gerektirir; eksik yetki/metadata
-kredi veya borcu varsayımla değiştirmez. Manuel sync de aynı doğrulama yolunu
-kullanır. Provider'daki gecikme/outage için sıfır gecikme garantisi yoktur.
-
-Deployment/rollback prosedürü (uygulanmadı):
-
-1. Staging'de V20→V21 Flyway, iki replica ve webhook replay/manuel sync kontrollerini
-   çalıştırın. Production'da gerçekten ödeme kaydı bulunmadığı bilgisini yetkili
-   operatör doğrulasın; bu görev production DB'ye bağlanmadı.
-2. V21 öncesi doğrulanmış backup/PITR ve geri dönüş artifact'i bulunsun. Railway
-   rollout'un eski/yeni writer overlap süresini kontrol edin. Kısa kontrollü
-   billing cutover/drain tercih edin; migration tamamlanana kadar yeni backend
-   readiness başarılı sayılmamalıdır. Eski writer'ların bitmesini bekleyin.
-3. V21 trigger'ı V20 abonelik yazımlarını revision'a yansıtır ve yeni worker'ın
-   o sırada aldığı snapshot'ı reddettirir. V20 kodu yeni snapshot watermark
-   protokolünü bilmez: bu trigger, süresiz karışık sürümde bütün eski writer
-   davranışlarının güvenli olduğunu kanıtlamaz. Eski uzun transaction'lar lock
-   timeout/backoff oluşturabilir. Uzun süreli karışık writer çalıştırmayın.
-4. Yeni sürümde health, Flyway sürümü, due lag/failure ve temiz ödeme akışını
-   izleyin. Mevcut HMAC/authorization, sandbox allowlist veya V2 yetkilerini
-   test geçirmek için gevşetmeyin. Canlı ödeme ile doğrulama bu çalışma kapsamında yoktur.
-5. Rollback gerekiyorsa yeni scheduler/replica'ları durdurup in-flight işleri
-   drain edin; ardından PR #56 artifact'ine dönün. V21'i drop/undo etmeyin,
-   V1–V20 dosyalarını değiştirmeyin, ledger/bakiye/borç restore etmeyin.
-   Ek tablolar/kolonlar eski backend'e additive uyumludur; yeni otomatik
-   uzlaştırma durur ve webhook/manual sync eski davranışına döner.
-   Tekrar ilerlemede 90 saniye içinde süresi dolan lease'ler yeniden alınabilir.
-
-RevenueCat canlı ayarları kullanıcı tarafından doğrulandı: Restore Behavior
-`Transfer to new App User ID`, ayrı sandbox restore davranışı kapalı,
-Sandbox testing access `Anybody`. Bu PR dashboard ayarlarını değiştirmez.
-
-- [RevenueCat V1 sözleşmesi](https://www.revenuecat.com/docs/api-v1)
-- [RevenueCat V2 hız sınırı](https://www.revenuecat.com/docs/api-v2)
-- [V2 satın alma sorgusu ve yetki](https://www.revenuecat.com/docs/api-v2/purchase)
-
-Bu aşamadaki bağımlılık kontrolü (29 Kasım 2026): yalnızca paket adı/sürümü
-paylaşılarak OSV'de 222 paket sorgulandı, sorgu hatası yok. Guava 33.1.0-jre
-(1), OpenTelemetry API 1.62.0 (1) ve pypdf 6.19.0 (18) için toplam 20 advisory
-bulundu; `--fail-on-findings` başarısız döndü. Bunlar bu PR'da dependency değişikliği
-yapılmadan ayrı bağımlılık PR'ına bırakılmış mevcut risklerdir. npm kontrolü
-32 moderate / 2 high bildirdi; mevcut dar Expo/Zod istisnası nedeniyle geçti.
-İstisnanın sonu `2026-11-30T00:00:00Z` (30 Kasım 03:00 Türkiye); süresi
-uzatılmadı ve kontrol kapatılmadı. Bu tarihten sonraki geçiş sonucu yeniden
-kontrol edilmelidir. Güvenlik taraması temiz sonucu verilmemektedir.
-
-Yerel doğrulama: tam backend turu 447 test, 0 failure/error, Docker bulunmadığı
-için mevcut `AiAssistantBusinessConcurrencyIT` ve `AiAssistantServiceConcurrencyIT`
-atlandı. Son ödeme değişiklikleri için ayrıca 85 test (PostgreSQL bütünlüğü,
-12 uzlaştırma concurrency/regresyon senaryosu, scheduler ve servis/HTTP) geçti.
-Yanıt gövdesi süresince concurrency sınırını da kapsayan son HTTP turu 6/6 geçti.
-V20→V21 gerçek Flyway koruma testi geçti. Mobil 138/138, CI scriptleri 55/55,
-yayın yapmayan OTA CLI fixture'ları 10/10 ve bağımlılık script unit testleri 5/5
-geçti. İlk fixture uyarlama turlarındaki hatalar giderildi; güvenlik kontrolleri
-gevşetilmedi. PostgreSQL testleri yalnızca localhost'taki disposable veritabanları
-üzerinde yürütüldü. GitHub sonuçları PR üzerinde ayrıca takip edilir.
+Planlı uzlaştırma üretim satın almalarını ve doğrulama bekleyen sinyalleri izler. Görevler kısa veritabanı işlemleri, sürüm kontrolü ve süreli kilit kullanır. Ağ çağrıları sırasında veritabanı kilidi tutulmaz. Bir mağaza sorgusu başarısızsa mevcut bakiye korunur. Geçiş, doğrulama ve geri dönüş adımları [V24 planında](CREDIT_ONLY_ROLLOUT.md) yer alır.
 
 ## Sağlayıcı belgeleri
 

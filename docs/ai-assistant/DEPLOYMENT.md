@@ -10,13 +10,13 @@
 ## Üretime alma kontrol listesi
 
 1. PostgreSQL yedeği al; `vector` eklentisini ve bağlantı yetkilerini doğrula.
-2. [V23 yayın planını](../../BUSINESS_REMOVAL_REPORT.md) izleyin. Asistan trafiğini açmadan önce uyumlu planlama ve yanıt üretimi sürümlerini birlikte doğrulayın.
+2. [V24 geçiş planını](../billing/CREDIT_ONLY_ROLLOUT.md) izleyin. Asistan trafiğini açmadan önce uyumlu planlama ve yanıt üretimi sürümlerini birlikte doğrulayın.
 3. AI servis imajını dağıt. İmaj `intfloat/multilingual-e5-small` embedding modelini önceden içerir; üretimde `ASSISTANT_EMBEDDING_LOCAL_ONLY=true` olmalıdır.
 4. `/health` yanıtında servis `UP` olmalıdır. Hasar analizi `damageAnalysis` alanı yapılandırmaya göre `READY` veya `UNAVAILABLE` döner; `/api/v1/vision/readiness` ile ayrıca kontrol edilir. `GEMINI_API_KEY` ve açık `DAMAGE_ANALYSIS_ENABLED` gerekir; readiness ücretli çağrı yapmaz. Görüntü ağırlığı sağlanmaz; PyTorch asistan embedding modeli için korunur.
 5. Bilgi tabanını **uygulama başlangıcında değil**, ayrı yönetim/dağıtım adımı olarak işle:
    ```bash
    cd ai-service
-   python scripts/ingest_assistant_knowledge.py --source-version individual-20261228
+   python scripts/ingest_assistant_knowledge.py --source-version credit-only-v24
    ```
 6. `GET /health` ile AI servisinin temel sağlığını doğrula.
 7. `GET /api/v1/assistant/readiness` ile pgvector, aktif belge/parça ve **384 boyutlu embedding** hazırlığını doğrula.
@@ -51,8 +51,7 @@
 | `ASSISTANT_RETRIEVAL_CANDIDATE_K` / `ASSISTANT_RETRIEVAL_FINAL_K` | 8 / 4 |
 | `ASSISTANT_RETRIEVAL_MIN_SIMILARITY` | 0.55 |
 | `ASSISTANT_EVIDENCE_MIN_SIMILARITY` | 0.62 |
-| `AI_ASSISTANT_USAGE_ZONE` | Eski kullanım kayıtlarının zaman dilimi,  `Europe/Istanbul` |
-| `AI_ASSISTANT_RESERVATION_TTL` | Eski kota rezervasyonları için `PT5M`. Cüzdan rezervasyonu 10 dakikadır. |
+| `AI_ASSISTANT_USAGE_ZONE` | Kapsam dışı istek sayacının zaman dilimi, `Europe/Istanbul` |
 
 Backend'in PostgreSQL kimlik bilgileri, JWT sırrı ve diğer entegrasyon anahtarları da ortamdan sağlanmalıdır; gerçek sırları GitHub'a yazmayın.
 

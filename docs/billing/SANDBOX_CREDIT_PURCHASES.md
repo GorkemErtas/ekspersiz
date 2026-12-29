@@ -10,14 +10,14 @@ yanıtları 200 olsa bile kredi verilmemesi beklenen kod davranışıydı.
 
 Mevcut akış korunur:
 
-1. Flutter `/billing` yanıtındaki sunucu üretimi `billingCustomerId` ile RevenueCat'e bağlanır.
+1. React Native `/billing` yanıtındaki sunucu üretimi `billingCustomerId` ile RevenueCat'e bağlanır.
 2. `/credits/purchase-intents/{productId}` kullanıcı/ürün/hedef hesap bağını kaydeder.
-3. Play satın alımı RevenueCat SDK üzerinden tamamlanır; Flutter store transaction ID'yi alır.
+3. Play satın alımı RevenueCat SDK üzerinden tamamlanır; React Native store transaction ID'yi alır.
 4. Yetkilendirilmiş webhook veya sunucunun secret API key ile yaptığı
    `GET /subscribers/{billingCustomerId}` sorgusu alımı doğrular.
 5. Backend izin, ortam, katalog, önceki işlem ve satın alma niyeti kontrollerini
    uygular. PostgreSQL işlem kilidi altında cüzdanı ve işlem kaydını atomik yazar.
-6. Flutter sync sonrasında `/credits/purchases/{transaction}` onayını bekler.
+6. React Native sync sonrasında `/credits/purchases/{transaction}` onayını bekler.
    200 yanıtı veya SDK başarısı tek başına yerel kredi üretmez; `/credits`
    sunucunun bakiyesini gösterir. Ekran yeniden açıldığında sync tekrar çalışır.
 
@@ -31,7 +31,7 @@ Mevcut akış korunur:
   attribute ve alias listesi bu yetkiyi vermez. Exact backend müşteri kimliği
   eşleşmelidir; izin hem billing hem cüzdan servisinde denetlenir.
 - Kredi satın alma istisnası **kişisel katalog kredileri** (analiz/asistan/slot)
-  içindir. Sandbox abonelikleri üretimde hak vermez.
+  içindir.
   Yeni kişisel sandbox teslimleri canonical müşteri başına ömür boyu toplam
   100 analiz, 200 asistan ve 10 slot ile sınırlıdır. Mevcut SANDBOX ledger
   teslimleri sayılır; refund limiti geri açmaz. Eski bakiyeler ve gerçek ücretli
@@ -95,7 +95,7 @@ Eksik/bilinmeyen webhook ortamı veya REST yanıtında boolean olmayan/eksik
 5. RevenueCat webhook entegrasyonunda doğru uygulama ve mevcut HTTPS endpoint
    (`/api/v1/billing/revenuecat/webhook`) seçili olsun. **Sandbox ve production**
    olayları gönderilsin. `NON_RENEWING_PURCHASE` ve `CANCELLATION` filtre dışında
-   kalmasın; mevcut abonelik olayları da korunmalı. Authorization mevcut backend
+   kalmasın; satın alma, iade ve iade geri alma olaylarını etkinleştirin. Authorization mevcut backend
    değeriyle aynı kalmalı. [RevenueCat webhook yapılandırması](https://www.revenuecat.com/docs/integrations/webhooks).
 6. `eksper_analysis_5` dahil mağaza ürünleri/`credits_v1` offering ve Play lisans
    test kullanıcısı kurulumu mevcut şekilde kalır. Restore davranışı **Keep with
@@ -134,37 +134,9 @@ engelleyen kayıt bırakır. HTTP 200'ü teslim kanıtı olarak kullanmayın.
 
 ## Doğrulama
 
-23 Ekim 2026 sonuçları:
-
-| Kontrol | Sonuç |
-|---|---|
-| Maven `*Test,*IT`, kredi/inceleme/güvenlik PostgreSQL testleri etkin | 290 test: 288 başarılı, 0 hata, 2 atlandı |
-| `CreditWalletPersistenceTest` (yukarıdaki toplamın içinde) | 19/19 başarılı; V1–V16 ve bakiye koruma, ortam çakışması, eşzamanlılık, harcama/iade, 40 gün sonra uzlaştırma |
-| `BillingServiceTest` / `RevenueCatClientTest` / webhook verifier (toplamın içinde) | 16 + 2 + 3 başarılı |
-| `flutter test --no-pub --reporter expanded` | 220/220 başarılı; 6 yeni servis regresyonu dahil |
-| `flutter analyze --no-pub` | Sorun yok |
-| Dart format / `git diff --check` | Başarılı |
-
-Atlananlar `AiAssistantBusinessConcurrencyIT` ve `AiAssistantServiceConcurrencyIT`:
-Docker bulunmadığı için Testcontainers koşulu devre dışı bıraktı. Ayrı yerel
-PostgreSQL kredi eşzamanlılık testleri ise gerçekten çalıştı. PostgreSQL test
-harness'i yerel pgvector eksikliği için vector alanını yalnız test şemasında
-REAL[] olarak temsil eder; üretim migration dosyaları değiştirilmez.
-
-Backend komutu (PowerShell, yalnız disposable test veritabanları):
-
-```powershell
-.\mvnw.cmd -B '-Dtest=*Test,*IT' `
-  '-Dcredit.test.jdbc-url=jdbc:postgresql://127.0.0.1:55439/credit_system_test' `
-  '-Dcredit.test.username=security_test' `
-  '-Dinspection.test.jdbc-url=jdbc:postgresql://127.0.0.1:55439/vehicle_inspector_test' `
-  '-Dinspection.test.username=security_test' `
-  '-Dsecurity.test.jdbc-url=jdbc:postgresql://127.0.0.1:55439/security_audit_test' `
-  '-Dsecurity.test.username=security_test' test
-```
-
-Yerel loglar (Git'e eklenmez): `target/sandbox-backend-full.log`,
-`target/sandbox-flutter-tests.log`, `target/sandbox-flutter-analyze.log`.
+Güncel testler için [PostgreSQL ve Maven iş akışını](../../.github/workflows/credit-system-checks.yml)
+ve [mobil kontrolleri](../../.github/workflows/mobile-rn-checks.yml) kullanın. V24 geçiş koşulları
+[geçiş planında](CREDIT_ONLY_ROLLOUT.md) yer alır.
 
 Testler gerçek yerel PostgreSQL kullanır; RevenueCat ağ cevabı/SDK testte
 kontrollü taklit edilir. Gerçek Play lisans alımı, canlı RevenueCat webhook'u
