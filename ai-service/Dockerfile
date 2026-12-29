@@ -17,7 +17,13 @@ RUN pip install --no-cache-dir \
     torch==2.13.0+cpu \
     --index-url https://download.pytorch.org/whl/cpu
 
-RUN pip install --no-cache-dir -r requirements-runtime.txt
+# Build the pinned Pillow source with the same three codecs as the image API.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libjpeg-dev libwebp-dev zlib1g-dev libjpeg62-turbo libwebp7 libwebpmux3 libwebpdemux2 zlib1g \
+    && pip install --no-cache-dir -r requirements-runtime.txt \
+    && apt-get purge -y --auto-remove build-essential libjpeg-dev libwebp-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -c "from PIL import features; assert all(features.check(f) for f in ('jpg', 'zlib', 'webp'))"
 
 # Bake the pinned embedding model into the image. Production never depends on
 # a Hugging Face download during startup or the first assistant request.
