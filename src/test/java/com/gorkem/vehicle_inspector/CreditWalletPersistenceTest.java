@@ -63,7 +63,9 @@ class CreditWalletPersistenceTest {
                 walletBefore=jdbc.queryForMap("SELECT permanent,periodic,debt,period_start,period_end FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'");
                 purchaseBefore=jdbc.queryForMap("SELECT transaction_id,customer_id,account_id,quantity,refunded,environment FROM credit_purchases WHERE transaction_id='legacy-transaction'");
             }
-            jdbc.execute(sql);
+            // Match Flyway's transaction boundary for migrations that acquire table locks.
+            String migration = sql;
+            run(() -> jdbc.execute(migration));
             if (version==14) {
                 assertEquals(5L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
                 assertEquals(3L,jdbc.queryForObject("SELECT periodic FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));

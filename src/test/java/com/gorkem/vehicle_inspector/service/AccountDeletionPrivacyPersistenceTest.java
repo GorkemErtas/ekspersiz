@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.context.annotation.*;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.*;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
@@ -68,7 +69,9 @@ class AccountDeletionPrivacyPersistenceTest {
 
     @BeforeAll
     void start() throws Exception {
-        jdbc = new JdbcTemplate(dataSource());
+        var source = dataSource();
+        jdbc = new JdbcTemplate(source);
+        var migrations = new TransactionTemplate(new DataSourceTransactionManager(source));
         jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
         jdbc.execute("CREATE SCHEMA " + SCHEMA);
         // Apply the real constraints. Only the test namespace and unrelated pgvector storage differ.
@@ -80,7 +83,7 @@ class AccountDeletionPrivacyPersistenceTest {
                         .replace("CREATE EXTENSION IF NOT EXISTS vector;", "")
                         .replace("VECTOR(384)", "REAL[]")
                         .replaceAll("(?s)CREATE INDEX idx_ai_knowledge_chunks_embedding.*?;", "");
-                jdbc.execute(sql);
+                migrations.executeWithoutResult(status -> jdbc.execute(sql));
             }
         }
         app = new AnnotationConfigApplicationContext(Config.class);
