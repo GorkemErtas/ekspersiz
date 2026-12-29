@@ -103,6 +103,7 @@ public class SecurityConfig {
                                 .permitAll()
                                 .requestMatchers(
                                         "/api/v1/health",
+                                        "/api/v1/health/ready",
                                         "/api/v1/app/version",
                                         "/api/v1/auth/register",
                                         "/api/v1/auth/verify-email",

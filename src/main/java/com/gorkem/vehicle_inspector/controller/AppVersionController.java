@@ -1,6 +1,8 @@
 package com.gorkem.vehicle_inspector.controller;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,8 +20,9 @@ public class AppVersionController {
     }
 
     @GetMapping("/version")
-    public AppVersionResponse getVersion() {
-        return new AppVersionResponse(minimumAndroidBuild);
+    public ResponseEntity<AppVersionResponse> getVersion() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new AppVersionResponse(minimumAndroidBuild));
     }
 
     public record AppVersionResponse(int minimumAndroidBuild) {
