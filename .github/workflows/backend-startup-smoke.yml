@@ -5,13 +5,18 @@ permissions:
 
 on:
   pull_request:
+    branches-ignore: [master]
     paths:
-      - "Dockerfile"
+      - "src/**"
       - "pom.xml"
-      - "src/main/java/**"
-      - "src/main/resources/db/migration/**"
-      - "src/main/resources/application.properties"
+      - "mvnw"
+      - ".mvn/**"
+      - "Dockerfile"
+      - "docker-entrypoint.sh"
+      - ".dockerignore"
+      - ".gitattributes"
       - ".github/workflows/backend-startup-smoke.yml"
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -59,12 +64,17 @@ jobs:
           UPLOAD_DIR: /tmp/ekspersiz-uploads
         run: |
           set -eu
+          started=$SECONDS
           java -jar target/*.jar >/tmp/ekspersiz-backend-ci.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           ready=0
           for i in $(seq 1 75); do
             if curl -fsS --max-time 2 http://127.0.0.1:8080/api/v1/health >/dev/null 2>&1; then
+              if ! curl -fsS --max-time 5 http://127.0.0.1:8080/api/v1/health/ready >/dev/null; then
+                sleep 2
+                continue
+              fi
               ready=1
               break
             fi
@@ -80,6 +90,8 @@ jobs:
             tail -n 100 /tmp/ekspersiz-backend-ci.log
             exit 1
           fi
-          echo "BACKEND_HEALTH=UP"
+          echo "BACKEND_READY_SECONDS=$((SECONDS - started))"
+          grep -E 'HikariPool-1 - Start|Successfully validated|Current version of schema|Hibernate ORM core|Initialized JPA|Tomcat started|Started VehicleInspectorApplication' /tmp/ekspersiz-backend-ci.log
+          curl -fsS --max-time 5 -D - http://127.0.0.1:8080/api/v1/app/version | grep -i 'cache-control:.*no-store'
           grep -E "VmRSS|VmHWM" "/proc/$app_pid/status" || true
           jcmd "$app_pid" GC.heap_info || true

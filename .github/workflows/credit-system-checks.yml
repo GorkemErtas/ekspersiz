@@ -5,12 +5,18 @@ permissions:
 
 on:
   pull_request:
+    branches-ignore: [master]
     paths:
-      - "src/main/resources/db/migration/**"
-      - "src/main/java/com/gorkem/vehicle_inspector/**"
-      - "src/test/java/com/gorkem/vehicle_inspector/**"
+      - "src/**"
       - "pom.xml"
+      - "mvnw"
+      - ".mvn/**"
+      - "Dockerfile"
+      - "docker-entrypoint.sh"
+      - ".dockerignore"
+      - ".gitattributes"
       - ".github/workflows/credit-system-checks.yml"
+  workflow_call:
   workflow_dispatch:
 
 jobs:

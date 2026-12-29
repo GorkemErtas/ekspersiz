@@ -1,0 +1,94 @@
+name: Production checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      ai: ${{ steps.paths.outputs.ai }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          # A missing base (initial or force push) must run both suites.
+          backend=true
+          ai=true
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            backend=false
+            ai=false
+            git diff --no-renames --name-only -z "$BEFORE" HEAD > "$RUNNER_TEMP/changes"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                ops/individual-account-preflight.sql|src/*|.mvn/*|mvnw|pom.xml|Dockerfile|docker-entrypoint.sh|.dockerignore|.github/workflows/backend-startup-smoke.yml|.github/workflows/credit-system-checks.yml)
+                  backend=true ;;
+                ai-service/*|.github/workflows/memory-optimization.yml)
+                  ai=true ;;
+                contracts/gemini-vision-v1.example.json|.gitattributes|.github/workflows/production-checks.yml)
+                  backend=true
+                  ai=true ;;
+              esac
+            done < "$RUNNER_TEMP/changes"
+          fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "ai=$ai" >> "$GITHUB_OUTPUT"
+
+  persistence:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    uses: ./.github/workflows/credit-system-checks.yml
+
+  startup:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    uses: ./.github/workflows/backend-startup-smoke.yml
+
+  ai:
+    needs: changes
+    if: needs.changes.outputs.ai == 'true'
+    uses: ./.github/workflows/memory-optimization.yml
+
+  production:
+    name: Production gate
+    needs: [changes, persistence, startup, ai]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGES: ${{ needs.changes.result }}
+      BACKEND: ${{ needs.changes.outputs.backend }}
+      AI: ${{ needs.changes.outputs.ai }}
+      PERSISTENCE: ${{ needs.persistence.result }}
+      STARTUP: ${{ needs.startup.result }}
+      AI_RESULT: ${{ needs.ai.result }}
+    steps:
+      - run: |
+          set -eu
+          test "$CHANGES" = success
+          if [[ "$BACKEND" == true ]]; then
+            test "$PERSISTENCE" = success
+            test "$STARTUP" = success
+          else
+            test "$BACKEND" = false
+          fi
+          if [[ "$AI" == true ]]; then
+            test "$AI_RESULT" = success
+          else
+            test "$AI" = false
+          fi

@@ -6,27 +6,19 @@ permissions:
 on:
   pull_request:
     paths:
-      - "ai-service/**"
-      - "Dockerfile"
-      - "src/main/resources/application.properties"
-      - "src/main/java/com/gorkem/vehicle_inspector/service/SubscriptionService.java"
-      - "src/main/java/com/gorkem/vehicle_inspector/service/BillingService.java"
-      - "src/main/java/com/gorkem/vehicle_inspector/service/AiAssistantEntitlementService.java"
-      - "src/main/java/com/gorkem/vehicle_inspector/controller/AiAssistantController.java"
-      - "src/main/java/com/gorkem/vehicle_inspector/entity/AiAssistantAccess.java"
-      - "src/test/java/com/gorkem/vehicle_inspector/FreeAssistantEntitlementTest.java"
-      - "src/test/java/com/gorkem/vehicle_inspector/SubscriptionServiceTest.java"
       - "mobile-rn/src/features/assistant/**"
       - "mobile-rn/src/features/profile/**"
       - "mobile-rn/src/features/billing/**"
-      - "src/main/java/com/gorkem/vehicle_inspector/service/report/**"
-      - "src/main/java/com/gorkem/vehicle_inspector/dto/llm/**"
-      - "src/test/java/com/gorkem/vehicle_inspector/service/report/**"
-      - ".github/workflows/memory-optimization.yml"
+  workflow_call:
+    inputs:
+      ai_only:
+        type: boolean
+        default: true
   workflow_dispatch:
 
 jobs:
   ai-memory-regression:
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +29,7 @@ jobs:
         run: |
           python -m pip install "pip==26.2.2"
           python -m pip install "torch==2.13.0+cpu" --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install "fastapi==0.139.2" "pydantic==2.13.4" "pypdf==6.21.4" "numpy==2.5.1" "pillow==13.0.0" "python-multipart==0.0.32"
+          python -m pip install -r ai-service/requirements-runtime.txt
       - name: Compile Python modules
         run: python -m compileall -q ai-service/app ai-service/main.py ai-service/tests
       - name: Run AI service and assistant regression tests
@@ -46,6 +38,7 @@ jobs:
         run: python -m unittest discover -s ai-service/tests -v
 
   backend-tests:
+    if: inputs.ai_only != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
