@@ -27,9 +27,10 @@ UNION ALL SELECT 'capacity', count(*) FROM (
 ) over_capacity;
 SELECT resource, count(*), sum(permanent), sum(debt) FROM credit_wallets GROUP BY resource;
 SELECT environment, refunded, count(*), sum(quantity) FROM credit_purchases GROUP BY environment, refunded;
-SELECT count(*) AS purchases_missing_store_evidence FROM credit_purchases
-WHERE environment = 'PRODUCTION' AND account_id IS NOT NULL AND quantity > 0
-  AND (store IS NULL OR store_purchased_at IS NULL);
+SELECT environment, count(*) AS purchases_missing_store_evidence FROM credit_purchases
+WHERE account_id IS NOT NULL AND quantity > 0
+  AND (store IS NULL OR store_purchased_at IS NULL)
+GROUP BY environment;
 SELECT count(*) AS historical_billing_records FROM billing_subscriptions;
 SELECT count(*) AS vehicles FROM vehicles;
 ROLLBACK;
