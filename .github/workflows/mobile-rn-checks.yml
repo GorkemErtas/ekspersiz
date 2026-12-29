@@ -216,7 +216,14 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: mobile-rn
-          script: node scripts/android-cold-start.mjs emulator-5554 android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/bundle/release/app-release.aab com.gorkem.ekspersiz.dev 52 release-artifacts/cold-start-ci
+          script: >-
+            set -eu;
+            UI_FIXTURE_PORT=8080 node visual/fixture-server.mjs &
+            fixture=$!;
+            trap 'kill "$fixture" 2>/dev/null || true' EXIT;
+            curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/api/v1/app/version;
+            adb -s emulator-5554 reverse tcp:8080 tcp:8080;
+            node scripts/android-cold-start.mjs emulator-5554 android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/bundle/release/app-release.aab com.gorkem.ekspersiz.dev 52 release-artifacts/cold-start-ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
