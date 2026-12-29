@@ -17,7 +17,15 @@ UNION ALL SELECT 'cutover_rights', count(*) FROM credit_subscription_cutover_rig
 UNION ALL SELECT 'legacy_allocations', count(*) FROM credit_subscription_legacy_allocations
 UNION ALL SELECT 'period_identity', count(*) FROM credit_subscription_period_identity
 UNION ALL SELECT 'leases', count(*) FROM billing_reconciliation WHERE lease_until > clock_timestamp()
-UNION ALL SELECT 'open_intents', count(*) FROM credit_purchase_intents WHERE expires_at > CURRENT_TIMESTAMP
+UNION ALL SELECT 'unsafe_open_intents', count(*) FROM credit_purchase_intents i
+LEFT JOIN credit_accounts a ON a.id = i.account_id
+LEFT JOIN users u ON u.id = a.user_id
+WHERE i.expires_at > CURRENT_TIMESTAMP AND (
+    i.product_id !~ '^eksper_((analysis|assistant)_(1|5|10|20|50)|slot_1)$'
+    OR i.created_at >= i.expires_at
+    OR u.billing_customer_id IS DISTINCT FROM i.customer_id
+    OR i.account_id IS DISTINCT FROM 'user:' || u.id
+)
 UNION ALL SELECT 'pending_attribution', count(*) FROM credit_purchases WHERE attribution_pending
 UNION ALL SELECT 'capacity', count(*) FROM (
     SELECT v.user_id FROM vehicles v LEFT JOIN credit_wallets w
@@ -25,6 +33,9 @@ UNION ALL SELECT 'capacity', count(*) FROM (
     WHERE NOT v.archived GROUP BY v.user_id, w.permanent, w.debt
     HAVING count(*) > 1 + GREATEST(0, COALESCE(w.permanent - w.debt, 0))
 ) over_capacity;
+-- Open personal intents are inventory, not reservations. They must survive V24 unchanged.
+SELECT count(*) AS open_intents, max(expires_at) AS latest_expiry
+FROM credit_purchase_intents WHERE expires_at > CURRENT_TIMESTAMP;
 SELECT resource, count(*), sum(permanent), sum(debt) FROM credit_wallets GROUP BY resource;
 SELECT environment, refunded, count(*), sum(quantity) FROM credit_purchases GROUP BY environment, refunded;
 SELECT environment, count(*) AS purchases_missing_store_evidence FROM credit_purchases

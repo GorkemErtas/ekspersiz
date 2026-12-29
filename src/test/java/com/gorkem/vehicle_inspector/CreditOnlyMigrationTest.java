@@ -63,13 +63,42 @@ class CreditOnlyMigrationTest {
         blocked();
     }
 
-    @Test void blocksUnexpiredPurchaseIntentAndPreservesItForReconciliation() {
-        jdbc.update("""
-            INSERT INTO credit_purchase_intents(id, customer_id, product_id, account_id, created_at, expires_at)
-            VALUES(gen_random_uuid(), gen_random_uuid()::text, 'eksper_analysis_1', 'user:8001', now(), now()+interval '30 days')
-            """);
+    @Test void keepsOpenIntentAndAttributesDelayedPurchaseExactlyOnce() {
+        fixture.clock.instant = java.time.Instant.now();
+        var owner = fixture.createUser(9001);
+        var other = fixture.createUser(9002);
+        var sku = "eksper_analysis_1";
+        var intent = fixture.inTx(() -> fixture.service.preparePurchase(owner, sku));
+        var before = jdbc.queryForMap("SELECT * FROM credit_purchase_intents WHERE id=?", intent);
+        var purchasedAt = fixture.now().plusDays(2);
+        assertEquals(1, flyway.migrate().migrationsExecuted);
+        flyway.validate();
+        assertEquals(before, jdbc.queryForMap("SELECT * FROM credit_purchase_intents WHERE id=?", intent));
+        fixture.clock.instant = fixture.clock.instant.plus(java.time.Duration.ofDays(40));
+        fixture.run(() -> fixture.service.purchase(other, sku, "delayed", purchasedAt, false));
+        assertFalse(fixture.service.purchaseConfirmed(other, "delayed"));
+        for (int i = 0; i < 2; i++)
+            fixture.run(() -> fixture.service.purchase(owner, sku, "delayed", purchasedAt, false));
+        assertTrue(fixture.service.purchaseConfirmed(owner, "delayed"));
+        assertEquals(1, fixture.balance(owner, "ANALYSIS"));
+        assertEquals(0, fixture.balance(other, "ANALYSIS"));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credit_events WHERE event_key='purchase:PRODUCTION:delayed'", Integer.class));
+        assertEquals(before, jdbc.queryForMap("SELECT * FROM credit_purchase_intents WHERE id=?", intent));
+    }
+
+    @Test void blocksOpenIntentForWrongCustomer() {
+        var owner = fixture.createUser(9001);
+        fixture.run(() -> fixture.service.preparePurchase(owner, "eksper_analysis_1"));
+        jdbc.update("UPDATE credit_purchase_intents SET customer_id=gen_random_uuid()::text, created_at=now(), expires_at=now()+interval '30 days'");
         blocked();
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credit_purchase_intents", Integer.class));
+    }
+
+    @Test void blocksOpenIntentForRetiredProduct() {
+        var owner = fixture.createUser(9001);
+        fixture.run(() -> fixture.service.preparePurchase(owner, "eksper_analysis_1"));
+        jdbc.update("UPDATE credit_purchase_intents SET product_id='retired', created_at=now(), expires_at=now()+interval '30 days'");
+        blocked();
     }
 
     @Test void blocksPendingAttribution() {

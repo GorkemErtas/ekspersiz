@@ -24,7 +24,19 @@ BEGIN
        OR EXISTS (SELECT 1 FROM credit_subscription_legacy_allocations)
        OR EXISTS (SELECT 1 FROM credit_subscription_period_identity)
        OR EXISTS (SELECT 1 FROM billing_reconciliation WHERE lease_until > clock_timestamp())
-       OR EXISTS (SELECT 1 FROM credit_purchase_intents WHERE expires_at > CURRENT_TIMESTAMP)
+       -- Keep valid individual intents unchanged. Delayed deliveries use the store purchase
+       -- timestamp and the original customer, product and account, even after expiry.
+       OR EXISTS (
+           SELECT 1 FROM credit_purchase_intents i
+           LEFT JOIN credit_accounts a ON a.id = i.account_id
+           LEFT JOIN users u ON u.id = a.user_id
+           WHERE i.expires_at > CURRENT_TIMESTAMP AND (
+               i.product_id !~ '^eksper_((analysis|assistant)_(1|5|10|20|50)|slot_1)$'
+               OR i.created_at >= i.expires_at
+               OR u.billing_customer_id IS DISTINCT FROM i.customer_id
+               OR i.account_id IS DISTINCT FROM 'user:' || u.id
+           )
+       )
        OR EXISTS (SELECT 1 FROM credit_purchases WHERE attribution_pending)
        OR EXISTS (
            SELECT 1 FROM vehicles v LEFT JOIN credit_wallets w
