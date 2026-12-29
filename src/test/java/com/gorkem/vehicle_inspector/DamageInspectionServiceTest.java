@@ -377,6 +377,7 @@ class DamageInspectionServiceTest {
         when(reports.generateReport(any())).thenAnswer(call -> {
             assertEquals(InspectionStatus.COMPLETED, inspection.getStatus());
             assertEquals(ReportStatus.PROCESSING, inspection.getReportStatus());
+            assertEquals("Hasar tespiti tamamlandı. Detaylı rapor hazırlanıyor.", inspection.getReportMessage());
             assertNotNull(inspection.getReportAttempt());
             assertEquals(NOW, inspection.getReportStartedAt());
             assertThrows(IllegalStateException.class,

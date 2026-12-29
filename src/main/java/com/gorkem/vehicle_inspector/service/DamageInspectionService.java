@@ -858,7 +858,7 @@ public class DamageInspectionService {
                     );
 
                     inspection.setReportMessage(
-                            "Hasar tespiti tamamland?. Detayl? rapor haz?rlan?yor."
+                            "Hasar tespiti tamamlandı. Detaylı rapor hazırlanıyor."
                     );
 
                     java.util.UUID attempt = inspection.beginReport(LocalDateTime.now(clock));
