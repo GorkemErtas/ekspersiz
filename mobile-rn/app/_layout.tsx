@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
-import { queryClient, session, useSession } from '../src/core/runtime';
+import { api, queryClient, session, useSession } from '../src/core/runtime';
 import { ThemeProvider, useTheme } from '../src/design/ThemeProvider';
 import { StudioBackground } from '../src/design/StudioBackground';
 import { SnackbarProvider } from '../src/design/Snackbar';
@@ -18,6 +24,7 @@ import { clearUnownedPushToken } from '../src/platform/push';
 import {
   checkUpdate,
   performUpdate,
+  recoverPolicy,
   type UpdateStatus,
 } from '../src/platform/update';
 
@@ -53,10 +60,14 @@ function Navigation() {
   const state = useSession();
   const [restored, setRestored] = useState(false),
     [error, setError] = useState('');
-  const [boot, setBoot] = useState<'loading' | 'guide' | 'update'>('loading'),
+  const [boot, setBoot] = useState<'loading' | 'guide' | 'update' | 'pending'>(
+      'loading',
+    ),
+    [attempt, setAttempt] = useState(0),
     [update, setUpdate] = useState<UpdateStatus>({
       required: false,
       immediate: false,
+      pending: true,
     });
   const restore = useCallback(() => {
     void restoreSession()
@@ -76,28 +87,62 @@ function Navigation() {
           void clearUnownedPushToken().catch(() => undefined);
       });
   }, []);
-  const begin = useCallback(() => {
-    void (async () => {
-      const status = await checkUpdate();
+  useEffect(() => {
+    let active = true;
+    let recovery: ReturnType<typeof recoverPolicy> | undefined;
+    let network: { remove(): void } | undefined;
+    let foreground: { remove(): void } | undefined;
+    const stopRecovery = () => {
+      recovery?.stop();
+      network?.remove();
+      foreground?.remove();
+      network = foreground = undefined;
+    };
+    const apply = async (status: UpdateStatus) => {
+      if (!active) return;
       setUpdate(status);
       if (status.required) {
+        stopRecovery();
         setBoot('update');
         return;
       }
-      if (!(await native().installationCompleted())) {
-        setBoot('guide');
+      if (status.pending) {
+        setBoot('pending');
+        if (!recovery) {
+          recovery = recoverPolicy(api, status, (next) => void apply(next));
+          const reconnect = recovery.reconnect;
+          network = native().addListener?.('networkAvailable', reconnect);
+          foreground = AppState.addEventListener('change', (state) => {
+            if (state === 'active') reconnect();
+          });
+        }
         return;
       }
-      restore();
-    })().catch((reason) =>
-      setError(
-        reason instanceof Error ? reason.message : 'Uygulama başlatılamadı.',
-      ),
-    );
-  }, [restore]);
-  useEffect(begin, [begin]);
+      stopRecovery();
+      setBoot('loading');
+      if (!(await native().installationCompleted())) {
+        if (active) setBoot('guide');
+        return;
+      }
+      if (active) restore();
+    };
+    void checkUpdate(api)
+      .then(apply)
+      .catch((reason) => {
+        if (active)
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : 'Uygulama başlatılamadı.',
+          );
+      });
+    return () => {
+      active = false;
+      stopRecovery();
+    };
+  }, [restore, attempt]);
   useEffect(() => {
-    if (boot !== 'update') return;
+    if (boot !== 'update' && boot !== 'pending') return;
     const listener = BackHandler.addEventListener(
       'hardwareBackPress',
       () => true,
@@ -177,14 +222,26 @@ function Navigation() {
               <Button
                 label="Güncelle"
                 onPress={() =>
-                  void performUpdate(update)
-                    .then(begin)
-                    .catch(() =>
-                      setError('Mağaza açılamadı. Bağlantınızı kontrol edin.'),
-                    )
+                  void performUpdate(update).catch(() =>
+                    setError('Mağaza açılamadı. Bağlantınızı kontrol edin.'),
+                  )
                 }
               />
               {error && <AppText accessibilityRole="alert">{error}</AppText>}
+            </>
+          ) : boot === 'pending' ? (
+            <>
+              <AppText accessibilityRole="alert">
+                Güncelleme kontrolü tamamlanamadı. İnternet bağlantınızı kontrol
+                edin.
+              </AppText>
+              <Button
+                label="Tekrar Dene"
+                onPress={() => {
+                  setBoot('loading');
+                  setAttempt((value) => value + 1);
+                }}
+              />
             </>
           ) : error ? (
             <>
@@ -193,7 +250,8 @@ function Navigation() {
                 label="Tekrar Dene"
                 onPress={() => {
                   setError('');
-                  begin();
+                  setBoot('loading');
+                  setAttempt((value) => value + 1);
                 }}
               />
             </>

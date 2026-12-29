@@ -134,3 +134,24 @@ test('absolute URLs cannot receive credentials', async () => {
   ).rejects.toThrow();
   expect(transport).not.toHaveBeenCalled();
 });
+
+test('a closed policy gate permits only the public version GET', async () => {
+  const { session, transport } = await setup();
+  const api = new Api(
+    'https://example.invalid',
+    session,
+    transport,
+    () => false,
+  );
+  await expect(api.request('/vehicles')).rejects.toMatchObject({ status: 503 });
+  await expect(
+    api.request('/auth/login', { method: 'POST', auth: false }),
+  ).rejects.toMatchObject({ status: 503 });
+  await expect(
+    api.request('/app/version', { method: 'POST', auth: false }),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(transport).not.toHaveBeenCalled();
+  transport.mockResolvedValue(reply({ minimumAndroidBuild: 52 }));
+  await api.request('/app/version', { auth: false });
+  expect(transport).toHaveBeenCalledTimes(1);
+});

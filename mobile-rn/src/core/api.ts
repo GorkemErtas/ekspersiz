@@ -27,6 +27,7 @@ export class Api {
     private baseUrl: string,
     private session: Session,
     private transport: typeof fetch = fetch,
+    private compatible: () => boolean = () => true,
   ) {
     const url = new URL(baseUrl);
     if (
@@ -52,6 +53,13 @@ export class Api {
     ) {
       throw new Error('API yolu geçersiz.');
     }
+    const policy =
+      path === '/app/version' &&
+      options.auth === false &&
+      (!options.method || options.method === 'GET') &&
+      options.body === undefined;
+    if (!policy && !this.compatible())
+      throw new ApiError(503, 'Güncelleme kontrolü tamamlanmadı.');
     const snapshot = this.session.getSnapshot();
     const auth = options.auth !== false;
     const controller = new AbortController();
@@ -71,6 +79,7 @@ export class Api {
         method: options.method ?? 'GET',
         headers: {
           Accept: 'application/json',
+          ...(policy ? { 'Cache-Control': 'no-cache' } : {}),
           ...(!multipart ? { 'Content-Type': 'application/json' } : {}),
           ...(auth ? { 'X-Workspace': 'PERSONAL' } : {}),
           ...(auth && snapshot.token

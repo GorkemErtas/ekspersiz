@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.provider.Settings
 import android.util.AtomicFile
@@ -29,8 +31,25 @@ import kotlin.math.roundToInt
 class EkspersizNativeModule : Module() {
   private fun context() = appContext.reactContext ?: throw IllegalStateException("Uygulama hazır değil.")
   private fun marker() = AtomicFile(File(context().noBackupFilesDir, "installation/onboarding_completed"))
+  private var connectivity: ConnectivityManager? = null
+  private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) {
+      sendEvent("networkAvailable")
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("EkspersizNative")
+    Events("networkAvailable")
+    OnStartObserving {
+      val manager = context().getSystemService(ConnectivityManager::class.java)
+      manager.registerDefaultNetworkCallback(networkCallback)
+      connectivity = manager
+    }
+    OnStopObserving {
+      connectivity?.unregisterNetworkCallback(networkCallback)
+      connectivity = null
+    }
     AsyncFunction("installationCompleted") { try { marker().readFully().toString(Charsets.UTF_8) == "completed" } catch (_: Exception) { false } }
     AsyncFunction("completeInstallation") { val marker=marker(); marker.baseFile.parentFile?.mkdirs(); val stream=marker.startWrite(); try { stream.write("completed".toByteArray()); marker.finishWrite(stream) } catch(error:Exception) { marker.failWrite(stream); throw error } }
     AsyncFunction("deviceId") { Settings.Secure.getString(context().contentResolver, Settings.Secure.ANDROID_ID) ?: throw IllegalStateException("Cihaz kimliği alınamadı.") }

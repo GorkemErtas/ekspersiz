@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
 import { useSyncExternalStore } from 'react';
+import { isCompatible } from '../platform/update';
 import { Api } from './api';
 import { Session } from './session';
 import { clearProtectedResources } from './protectedResources';
@@ -31,6 +32,8 @@ export const api = new Api(
     Constants.expoConfig?.extra?.appVariant,
   ),
   session,
+  fetch,
+  isCompatible,
 );
 export const useSession = () =>
   useSyncExternalStore(

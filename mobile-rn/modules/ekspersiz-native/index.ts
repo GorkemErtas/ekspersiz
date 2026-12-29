@@ -1,5 +1,9 @@
 import { requireNativeModule } from 'expo-modules-core';
 export interface NativeBridge {
+  addListener(
+    event: 'networkAvailable',
+    callback: () => void,
+  ): { remove(): void };
   installationCompleted(): Promise<boolean>;
   completeInstallation(): Promise<void>;
   deviceId(): Promise<string>;
