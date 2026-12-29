@@ -171,13 +171,6 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT,"Başka bir işleminiz tamamlanıyor. Lütfen birkaç saniye sonra tekrar deneyin.");
     }
 
-    @ExceptionHandler(FreeAssistantQuotaExceededException.class)
-    public ResponseEntity<ApiErrorResponse> handleFreeAssistantQuotaExceeded(
-            FreeAssistantQuotaExceededException exception
-    ) {
-        return buildResponse(HttpStatus.PAYMENT_REQUIRED, exception.getMessage());
-    }
-
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<ApiErrorResponse>
     handleIllegalStateException(

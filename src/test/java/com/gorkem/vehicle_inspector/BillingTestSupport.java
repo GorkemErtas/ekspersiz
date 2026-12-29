@@ -24,6 +24,7 @@ final class BillingTestSupport {
     }
     static void persistence(BillingService service,PlatformTransactionManager manager,JdbcTemplate jdbc) {
         ReflectionTestUtils.setField(service,"transactionManager",manager);
-        ReflectionTestUtils.setField(service,"reconciliation",new BillingReconciliationStore(jdbc,(java.time.Clock)ReflectionTestUtils.getField(service,"clock")));
+        ReflectionTestUtils.setField(service,"billingJdbc",jdbc);
+        ReflectionTestUtils.setField(service,"reconciliation",new BillingReconciliationStore(jdbc));
     }
 }

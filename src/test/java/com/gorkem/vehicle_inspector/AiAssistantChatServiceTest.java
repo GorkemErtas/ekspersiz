@@ -76,7 +76,7 @@ class AiAssistantChatServiceTest {
         var service = chat(client, entitlement, tools, generation);
         when(entitlement.status("free@example.com")).thenReturn(new AiAssistantEntitlementResponse(
                 com.gorkem.vehicle_inspector.entity.AiAssistantAccessStatus.LOCKED,
-                false, 0, 0, 0, 0, null, null, null, "CREDITS"));
+                false, 0, null));
         assertThrows(IllegalStateException.class, () -> service.chat(new AiAssistantChatRequest(
                 "Aracımda çizik var mı?", null, List.of()), "free@example.com"));
         verifyNoInteractions(client, tools, generation);
@@ -275,8 +275,7 @@ class AiAssistantChatServiceTest {
 
     private AiAssistantEntitlementResponse status(int remaining) {
         return new AiAssistantEntitlementResponse(
-                com.gorkem.vehicle_inspector.entity.AiAssistantAccessStatus.TRIAL,
-                remaining > 0, 3, 3 - remaining, remaining, 0,
-                null, null, null, "DAILY");
+                com.gorkem.vehicle_inspector.entity.AiAssistantAccessStatus.ACTIVE,
+                remaining > 0, remaining, null);
     }
 }

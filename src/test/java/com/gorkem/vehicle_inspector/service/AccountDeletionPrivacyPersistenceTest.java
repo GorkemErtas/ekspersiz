@@ -11,7 +11,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.context.annotation.*;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.*;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
@@ -71,21 +70,7 @@ class AccountDeletionPrivacyPersistenceTest {
     void start() throws Exception {
         var source = dataSource();
         jdbc = new JdbcTemplate(source);
-        var migrations = new TransactionTemplate(new DataSourceTransactionManager(source));
-        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
-        jdbc.execute("CREATE SCHEMA " + SCHEMA);
-        // Apply the real constraints. Only the test namespace and unrelated pgvector storage differ.
-        try (var paths = Files.list(Path.of("src/main/resources/db/migration"))) {
-            for (Path path : paths.filter(p -> p.getFileName().toString().matches("V[0-9]+__.*\\.sql"))
-                    .sorted(Comparator.comparingInt(p -> Integer.parseInt(
-                            p.getFileName().toString().substring(1).split("__")[0]))).toList()) {
-                String sql = Files.readString(path).replace("\uFEFF", "").replace("public.", SCHEMA + ".")
-                        .replace("CREATE EXTENSION IF NOT EXISTS vector;", "")
-                        .replace("VECTOR(384)", "REAL[]")
-                        .replaceAll("(?s)CREATE INDEX idx_ai_knowledge_chunks_embedding.*?;", "");
-                migrations.executeWithoutResult(status -> jdbc.execute(sql));
-            }
-        }
+        com.gorkem.vehicle_inspector.TestSchema.install(source, SCHEMA);
         app = new AnnotationConfigApplicationContext(Config.class);
         tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
         deletion = app.getBean(AccountDeletionService.class);

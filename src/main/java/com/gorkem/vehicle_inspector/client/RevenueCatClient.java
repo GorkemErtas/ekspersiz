@@ -60,7 +60,7 @@ public class RevenueCatClient {
 
             if (body == null || !body.path("subscriber").isObject()) {
                 throw new BillingProviderException(
-                        "Abonelik sağlayıcısından geçersiz yanıt alındı.",
+                        "Ödeme sağlayıcısından geçersiz yanıt alındı.",
                         null
                 );
             }
@@ -72,37 +72,13 @@ public class RevenueCatClient {
             throw exception;
         } catch (RestClientException exception) {
             throw new BillingProviderException(
-                    "Abonelik bilgisi şu anda doğrulanamıyor.",
+                    "Satın alma bilgisi şu anda doğrulanamıyor.",
                     null
             );
         }
     }
 
     private RevenueCatCustomer parseCustomer(JsonNode subscriber,Instant observedAt) {
-        List<RevenueCatSubscription> subscriptions = new ArrayList<>();
-        JsonNode subscriptionNodes = subscriber.path("subscriptions");
-
-        if (subscriptionNodes.isObject()) {
-            for (Map.Entry<String, JsonNode> field : subscriptionNodes.properties()) {
-                JsonNode value = field.getValue();
-
-                subscriptions.add(new RevenueCatSubscription(
-                        field.getKey(),
-                        parseInstant(value.path("purchase_date")),
-                        parseInstant(value.path("expires_date")),
-                        parseInstant(value.path("grace_period_expires_date")),
-                        !value.hasNonNull("unsubscribe_detected_at")
-                                || value.hasNonNull("auto_resume_date"),
-                        value.hasNonNull("billing_issues_detected_at"),
-                        value.hasNonNull("refunded_at"),
-                        sandbox(value),
-                        textOrNull(value.path("store")),
-                        textOrNull(value.path("store_transaction_id")),
-                        textOrNull(value.path("original_transaction_id"))
-                ));
-            }
-        }
-
         List<RevenueCatPurchase> purchases = new ArrayList<>();
         JsonNode nonSubscriptionNodes = subscriber.path("non_subscriptions");
 
@@ -131,13 +107,7 @@ public class RevenueCatClient {
             }
         }
 
-        return new RevenueCatCustomer(
-                List.copyOf(subscriptions),
-                List.copyOf(purchases),
-                textOrNull(subscriber.path("management_url")),
-                textOrNull(subscriber.path("original_app_user_id")),
-                observedAt
-        );
+        return new RevenueCatCustomer(List.copyOf(purchases), observedAt);
     }
 
     private boolean sandbox(JsonNode value) {
@@ -158,7 +128,7 @@ public class RevenueCatClient {
             return Instant.parse(value);
         } catch (DateTimeParseException exception) {
             throw new BillingProviderException(
-                    "Abonelik sağlayıcısı geçersiz tarih bilgisi döndürdü.",
+                    "Ödeme sağlayıcısı geçersiz tarih bilgisi döndürdü.",
                     exception
             );
         }

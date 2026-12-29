@@ -28,7 +28,6 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final RegistrationService registrationService;
-    private final SubscriptionService subscriptionService;
     private final GoogleAuthService googleAuthService;
 
     public AuthService(
@@ -37,7 +36,6 @@ public class AuthService {
             AuthenticationManager authenticationManager,
             JwtService jwtService,
             RegistrationService registrationService,
-            SubscriptionService subscriptionService,
             GoogleAuthService googleAuthService
     ) {
         this.userRepository = userRepository;
@@ -45,7 +43,6 @@ public class AuthService {
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
         this.registrationService = registrationService;
-        this.subscriptionService = subscriptionService;
         this.googleAuthService = googleAuthService;
     }
 
@@ -84,8 +81,7 @@ public class AuthService {
                 jwtService.getExpiration(),
                 user.getId(),
                 user.getFullName(),
-                user.getEmail(),
-                subscriptionService.getEffectivePlan(user)
+                user.getEmail()
         );
     }
 
@@ -135,8 +131,7 @@ public class AuthService {
                 jwtService.getExpiration(),
                 user.getId(),
                 user.getFullName(),
-                user.getEmail(),
-                subscriptionService.getEffectivePlan(user)
+                user.getEmail()
         );
     }
 
@@ -209,8 +204,7 @@ public class AuthService {
                 );
 
         return UserMapper.toResponse(
-                user,
-                subscriptionService.getEffectivePlan(user)
+                user
         );
     }
 }

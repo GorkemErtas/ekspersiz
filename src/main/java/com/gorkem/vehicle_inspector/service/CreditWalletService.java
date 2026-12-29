@@ -1,11 +1,9 @@
 package com.gorkem.vehicle_inspector.service;
 
-import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.exception.InsufficientAnalysisCreditException;
 import com.gorkem.vehicle_inspector.service.billing.CreditCatalog;
 import com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy;
-import com.gorkem.vehicle_inspector.service.billing.SubscriptionPeriodCredits;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,14 +20,12 @@ public class CreditWalletService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final BillingSandboxPolicy sandboxPolicy;
-    private final SubscriptionPeriodCredits subscriptionPeriods;
     public CreditWalletService(JdbcTemplate jdbc, Clock clock) { this(jdbc, clock, new BillingSandboxPolicy("")); }
     @Autowired
     public CreditWalletService(JdbcTemplate jdbc, Clock clock, BillingSandboxPolicy sandboxPolicy) {
         this.jdbc=jdbc; this.clock=clock; this.sandboxPolicy=sandboxPolicy;
-        this.subscriptionPeriods=new SubscriptionPeriodCredits(jdbc);
     }
-    public record Balance(long permanent, long periodic, long available, long debt, LocalDateTime periodEndsAt) {}
+    public record Balance(long permanent, long available, long debt) {}
     public record Account(String id, boolean canPurchase, Map<String,Balance> balances,
                           long usedSlots, long totalSlots) {}
     public record Reservation(UUID token, boolean completed) {}
@@ -40,11 +36,6 @@ public class CreditWalletService {
     private String accountId(User user) { return "user:" + user.getId(); }
 
     @Transactional
-    public void refreshSubscription(User user) {
-        lock(accountId(user));
-    }
-
-    @Transactional
     public void lockPurchases(List<String> transactions) {
         jdbc.execute("SET LOCAL lock_timeout='3s'");
         for(String transaction:transactions.stream().filter(Objects::nonNull).distinct().sorted().toList()) {
@@ -52,7 +43,7 @@ public class CreditWalletService {
         }
     }
 
-    private SubscriptionPlan lock(String account) {
+    private void lock(String account) {
         jdbc.execute("SET LOCAL lock_timeout='3s'");
         if (!account.startsWith("user:")) throw new IllegalStateException("Geçersiz kredi hesabı.");
         long id=Long.parseLong(account.substring("user:".length()));
@@ -60,57 +51,21 @@ public class CreditWalletService {
         jdbc.queryForObject("SELECT id FROM credit_accounts WHERE id=? FOR UPDATE",String.class,account);
         for (String resource:List.of("ANALYSIS","ASSISTANT","SLOT"))
             jdbc.update("INSERT INTO credit_wallets(account_id,resource) VALUES (?,?) ON CONFLICT DO NOTHING",account,resource);
-        SubscriptionPlan plan = refreshPeriod(account, id);
         for (var reservation:jdbc.queryForList("SELECT * FROM credit_reservations WHERE account_id=? AND state='RESERVED' AND expires_at<=?",account,now()))
             releaseLocked(reservation);
-        return plan;
-    }
-
-    private SubscriptionPlan refreshPeriod(String account, long id) {
-        String sql = """
-                SELECT u.subscription_plan, u.subscription_started_at, u.subscription_expires_at, u.billing_customer_id,
-                       s.store, s.product_id, s.store_transaction_id, s.original_transaction_id, s.period_purchased_at, s.sandbox
-                FROM users u LEFT JOIN billing_subscriptions s ON s.user_id=u.id WHERE u.id=?
-                """;
-        var users=jdbc.queryForList(sql,id);
-        jdbc.update("UPDATE credit_wallets SET period_active=FALSE WHERE account_id=?",account);
-        if (users.isEmpty()) return SubscriptionPlan.FREE;
-        var owner=users.getFirst();
-        var start=date(owner.get("subscription_started_at"));
-        var end=date(owner.get("subscription_expires_at"));
-        var plan = SubscriptionPlan.valueOf((String) owner.get("subscription_plan"));
-        if (plan == SubscriptionPlan.FREE || Boolean.TRUE.equals(owner.get("sandbox"))
-                || end == null || !end.isAfter(now())) return SubscriptionPlan.FREE;
-        if (start == null) return plan;
-        for (String resource:List.of("ANALYSIS","ASSISTANT")) {
-            var wallet=jdbc.queryForMap("SELECT * FROM credit_wallets WHERE account_id=? AND resource=?",account,resource);
-            var savedStart=date(wallet.get("period_start"));
-            if (savedStart!=null && savedStart.isAfter(start)) continue;
-            int amount = resource.equals("ANALYSIS") ? plan.monthlyAnalyses()
-                    : plan.dailyAssistantQuestions() * Math.max(1, (int) java.time.temporal.ChronoUnit.DAYS.between(start, end));
-            var period=subscriptionPeriods.bind(account,resource,wallet,owner,start,amount,now());
-            if (period!=null) {
-                jdbc.update("UPDATE credit_wallets SET periodic=?,period_start=?,period_end=?,subscription_period_key=?,period_active=TRUE WHERE account_id=? AND resource=?",
-                        period.remaining(),start,end,period.key(),account,resource);
-            } else if (start.equals(savedStart) && start.equals(date(wallet.get("legacy_period_start")))) {
-                // Existing issued credits remain usable without inventing historical receipt identity.
-                jdbc.update("UPDATE credit_wallets SET period_end=?,period_active=TRUE WHERE account_id=? AND resource=?",end,account,resource);
-            }
-        }
-        return plan;
     }
 
     @Transactional
     public Account account(User user) {
         String id=accountId(user);
-        int base = lock(id).vehicleSlots();
+        lock(id);
         Map<String,Balance> balances=new LinkedHashMap<>();
         for (var row:jdbc.queryForList("SELECT * FROM credit_wallets WHERE account_id=?",id)) {
-            long p=number(row,"permanent"),period=spendablePeriodic(row),debt=number(row,"debt");
-            balances.put((String)row.get("resource"),new Balance(p,period,Math.max(0,p+period-debt),debt,date(row.get("period_end"))));
+            long p=number(row,"permanent"),debt=number(row,"debt");
+            balances.put((String)row.get("resource"),new Balance(p,Math.max(0,p-debt),debt));
         }
         long used=jdbc.queryForObject("SELECT COUNT(*) FROM vehicles WHERE NOT archived AND user_id=?",Long.class,user.getId());
-        return new Account(id,true,Map.copyOf(balances),used,base+balances.get("SLOT").available());
+        return new Account(id,true,Map.copyOf(balances),used,1+balances.get("SLOT").available());
     }
 
     @Transactional
@@ -141,17 +96,14 @@ public class CreditWalletService {
         Long active=jdbc.queryForObject("SELECT COUNT(*) FROM credit_reservations WHERE user_id=? AND state='RESERVED' AND expires_at>?",Long.class,user.getId(),now());
         if (active!=null && active>0) throw new IllegalStateException("Devam eden işleminiz tamamlandıktan sonra tekrar deneyin.");
         var wallet=jdbc.queryForMap("SELECT * FROM credit_wallets WHERE account_id=? AND resource=?",account,resource);
-        if (number(wallet,"permanent")+spendablePeriodic(wallet)-number(wallet,"debt")<1)
+        if (number(wallet,"permanent")-number(wallet,"debt")<1)
             throw new InsufficientAnalysisCreditException(resource.equals("ANALYSIS")
                     ? "Hasar analiz krediniz yetersiz. Krediler ve Paketler ekranından kredi alın."
                     : "AI Asistan krediniz yetersiz. Krediler ve Paketler ekranından kredi alın.");
-        int periodic=spendablePeriodic(wallet)>0?1:0,permanent=1-periodic;
-        String periodKey=periodic>0?(String)wallet.get("subscription_period_key"):null;
-        if (periodKey!=null) subscriptionPeriods.reserve(periodKey,resource);
         UUID token=UUID.randomUUID();
-        jdbc.update("UPDATE credit_wallets SET permanent=permanent-?,periodic=periodic-? WHERE account_id=? AND resource=?",permanent,periodic,account,resource);
-        jdbc.update("INSERT INTO credit_reservations(token,account_id,user_id,resource,operation_key,request_hash,permanent,periodic,period_start,state,expires_at,subscription_period_key) VALUES (?,?,?,?,?,?,?,?,?,'RESERVED',?,?)",
-                token,account,user.getId(),resource,operationKey,requestHash,permanent,periodic,wallet.get("period_start"),now().plusMinutes(10),periodKey);
+        jdbc.update("UPDATE credit_wallets SET permanent=permanent-1 WHERE account_id=? AND resource=?",account,resource);
+        jdbc.update("INSERT INTO credit_reservations(token,account_id,user_id,resource,operation_key,request_hash,permanent,state,expires_at) VALUES (?,?,?,?,?,?,1,'RESERVED',?)",
+                token,account,user.getId(),resource,operationKey,requestHash,now().plusMinutes(10));
         return new Reservation(token,false);
     }
 
@@ -207,19 +159,9 @@ public class CreditWalletService {
 
     private void releaseLocked(Map<String,Object> r) {
         if (!"RESERVED".equals(r.get("state"))) return;
-        String periodKey=(String)r.get("subscription_period_key");
-        if (periodKey!=null) subscriptionPeriods.lockPeriod(periodKey,(String)r.get("resource"));
-        // A shared-period expiry sweep may have released it while this account waited.
         if (jdbc.update("UPDATE credit_reservations SET state='RELEASED' WHERE token=? AND state='RESERVED'",r.get("token"))==0) return;
-        if (periodKey!=null) subscriptionPeriods.restore(periodKey,(String)r.get("resource"),number(r,"periodic"));
-        jdbc.update("UPDATE credit_wallets SET permanent=permanent+?,periodic=periodic+CASE WHEN period_start=? AND subscription_period_key IS NOT DISTINCT FROM ? THEN ? ELSE 0 END WHERE account_id=? AND resource=?",
-                r.get("permanent"),r.get("period_start"),periodKey,r.get("periodic"),r.get("account_id"),r.get("resource"));
-    }
-
-    private long spendablePeriodic(Map<String,Object> wallet) {
-        var end=date(wallet.get("period_end"));
-        return Boolean.TRUE.equals(wallet.get("period_active")) && end!=null && end.isAfter(now())
-                ? number(wallet,"periodic") : 0;
+        jdbc.update("UPDATE credit_wallets SET permanent=permanent+? WHERE account_id=? AND resource=?",
+                r.get("permanent"),r.get("account_id"),r.get("resource"));
     }
 
     @Transactional
@@ -317,7 +259,7 @@ public class CreditWalletService {
             if (old.get("account_id")!=null || !Boolean.TRUE.equals(old.get("attribution_pending"))) return;
         }
         if (!purchase) {
-            var installed=jdbc.queryForObject("SELECT installed_at FROM credit_subscription_cutover WHERE singleton",Timestamp.class);
+            var installed=jdbc.queryForObject("SELECT installed_at FROM credit_purchase_cutover WHERE singleton",Timestamp.class);
             boolean pending=purchasedAt!=null && purchasedAt.atZone(clock.getZone()).toInstant().isAfter(installed.toInstant());
             jdbc.update("INSERT INTO credit_purchases(transaction_id,product_id,refunded,environment,state_event_at,state_event_type,attribution_pending) VALUES (?,?,?,?,?,?,?)",
                     transactionId,productId,refund,environment,eventAt==null?null:Timestamp.from(eventAt),eventType,pending);
@@ -329,7 +271,7 @@ public class CreditWalletService {
             if (purchasedAt==null) throw new IllegalStateException("Satın alım tarihi eksik.");
             var intents=jdbc.queryForList("SELECT account_id FROM credit_purchase_intents WHERE customer_id=? AND product_id=? AND created_at<=? AND expires_at>=? ORDER BY created_at DESC LIMIT 1",user.ensureBillingCustomerId(),productId,purchasedAt,purchasedAt);
             // Unattributed purchases stay unconfirmed; a foreign restore must not block
-            // synchronizing subsequent purchases or subscription status for this customer.
+            // synchronizing subsequent purchases for this customer.
             if (intents.isEmpty() || !account.equals(intents.getFirst().get("account_id"))) return;
         }
         String resource=product==null?"ANALYSIS":product.resource(); int amount=product==null?legacy:product.quantity();
@@ -379,7 +321,7 @@ public class CreditWalletService {
                     jdbc.update("UPDATE credit_wallets SET permanent=permanent+GREATEST(0,?-debt),debt=GREATEST(0,debt-?) WHERE account_id=? AND resource=?",amount,amount,account,resource);
                 }
                 String key=refund && revision==0 ? "refund:"+environment+":"+transaction
-                        : "purchase-state:"+SubscriptionPeriodCredits.digest(environment+":"+transaction)+":"+(revision+1);
+                        : "purchase-state:"+digest(environment+":"+transaction)+":"+(revision+1);
                 event(key,account,resource,refund?-amount:amount,refund?"REFUND":"REFUND_REVERSED");
             }
             revision++;
@@ -389,6 +331,15 @@ public class CreditWalletService {
         jdbc.update("UPDATE credit_purchases SET refunded=?,state_event_at=?,state_event_type=?,state_revision=?,state_snapshot_at=?,state_recorded_at=clock_timestamp() WHERE transaction_id=? AND environment=?",
                 refund,snapshot?old.get("state_event_at"):eventAt==null?null:Timestamp.from(eventAt),eventType,revision,
                 snapshot?Timestamp.from(eventAt):old.get("state_snapshot_at"),transaction,environment);
+    }
+
+    private static String digest(String value) {
+        try {
+            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     private void event(String key,String account,String resource,long amount,String reason) {

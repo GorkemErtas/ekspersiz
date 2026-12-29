@@ -47,8 +47,6 @@ class AccountDeletionServiceTest {
     @Mock
     private AnalysisUsageRepository analysisUsageRepository;
 
-    @Mock
-    private BillingSubscriptionRepository billingSubscriptionRepository;
 
     @Mock
     private PasswordResetCodeRepository passwordResetCodeRepository;
@@ -59,8 +57,6 @@ class AccountDeletionServiceTest {
     @Mock
     private AiAssistantDailyUsageRepository aiAssistantDailyUsageRepository;
 
-    @Mock
-    private AiAssistantQuotaReservationRepository aiAssistantQuotaReservationRepository;
 
     @Mock
     private FileStorageService fileStorageService;
@@ -79,11 +75,9 @@ class AccountDeletionServiceTest {
                 notificationRepository,
                 deviceTokenRepository,
                 analysisUsageRepository,
-                billingSubscriptionRepository,
                 passwordResetCodeRepository,
                 aiAssistantAccessRepository,
                 aiAssistantDailyUsageRepository,
-                aiAssistantQuotaReservationRepository,
                 fileStorageService
         );
     }
@@ -123,15 +117,11 @@ class AccountDeletionServiceTest {
         verify(analysisUsageRepository)
                 .deleteAllByUserId(3L);
 
-        verify(billingSubscriptionRepository)
-                .deleteByUserId(3L);
 
 
         verify(passwordResetCodeRepository)
                 .deleteByUserId(3L);
 
-        verify(aiAssistantQuotaReservationRepository)
-                .deleteAllByUserId(3L);
 
         verify(aiAssistantDailyUsageRepository)
                 .deleteAllByUserId(3L);

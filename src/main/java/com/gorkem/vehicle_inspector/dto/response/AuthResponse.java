@@ -1,6 +1,5 @@
 package com.gorkem.vehicle_inspector.dto.response;
 
-import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 
 public class AuthResponse {
 
@@ -10,7 +9,6 @@ public class AuthResponse {
     private final Long userId;
     private final String fullName;
     private final String email;
-    private final SubscriptionPlan subscriptionPlan;
 
     public AuthResponse(
             String accessToken,
@@ -18,8 +16,7 @@ public class AuthResponse {
             Long expiresIn,
             Long userId,
             String fullName,
-            String email,
-            SubscriptionPlan subscriptionPlan
+            String email
     ) {
         this.accessToken = accessToken;
         this.tokenType = tokenType;
@@ -27,8 +24,6 @@ public class AuthResponse {
         this.userId = userId;
         this.fullName = fullName;
         this.email = email;
-        this.subscriptionPlan =
-                subscriptionPlan;
     }
 
     public String getAccessToken() {
@@ -55,7 +50,8 @@ public class AuthResponse {
         return email;
     }
 
-    public SubscriptionPlan getSubscriptionPlan() {
-        return subscriptionPlan;
+    // Older clients validate this wire field during login.
+    public String getSubscriptionPlan() {
+        return "FREE";
     }
 }

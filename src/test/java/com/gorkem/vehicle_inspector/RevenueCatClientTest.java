@@ -23,53 +23,22 @@ class RevenueCatClientTest {
         assertTrue(customer.purchases().get(1).refundStateKnown()); assertFalse(customer.purchases().get(1).refunded());
         assertEquals(java.time.Instant.parse("2026-10-19T10:00:00Z"),customer.observedAt());
     }
-    @Test void officialV1AppleNumericAndStringIdsAndGoogleRenewalIdsPreserveTheDatedSnapshot() {
-        for(String[] item:new String[][]{{"app_store","1000000652379790"},{"app_store","\"1000000652379790\""},{"play_store","\"GPA.6801-7988-0152-76034..5\""}}) {
-            var http=mock(RestTemplate.class);
-            var body=new ObjectMapper().readTree("""
-                {"request_date_ms":1792404020000,"subscriber":{"subscriptions":{"eksper_pro_monthly:monthly":{
-                 "purchase_date":"2026-10-19T10:00:00Z","expires_date":"2026-11-19T10:00:00Z",
-                 "is_sandbox":false,"store":"%s","store_transaction_id":%s}}}}
-                """.formatted(item[0],item[1]));
-            when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("customer"))).thenReturn(ResponseEntity.ok(body));
-            var customer=new RevenueCatClient(http,"https://api.revenuecat.com/v1","test-key").getCustomer("customer");
-            assertEquals(item[1].replace("\"",""),customer.subscriptions().getFirst().storeTransactionId());
-            assertEquals(java.time.Instant.ofEpochMilli(1792404020000L),customer.observedAt());
-        }
-    }
-
-    @Test void subscriptionPreservesEnvironmentCanonicalIdentityBasePlanAndGracePeriod() {
-        var http=mock(RestTemplate.class);
-        var body=new ObjectMapper().readTree("""
-            {"subscriber":{"original_app_user_id":"canonical-customer","subscriptions":{"eksper_pro_monthly:monthly":{
-            "purchase_date":"2026-10-27T09:00:00Z","expires_date":"2026-10-27T09:05:00Z",
-            "grace_period_expires_date":"2026-10-27T09:07:00Z","is_sandbox":true,"store":"play_store",
-            "unsubscribe_detected_at":"2026-10-27T09:01:00Z","store_transaction_id":"GPA.verified..3",
-            "original_transaction_id":"GPA.verified"}}}}
+    @Test void providerSubscriptionDataCannotGrantCreditsOrBlockConsumables() {
+        var http = mock(RestTemplate.class);
+        var body = new ObjectMapper().readTree("""
+            {"request_date_ms":1792404020000,"subscriber":{
+              "subscriptions":{"eksper_pro_monthly":{"is_sandbox":"false"}},
+              "non_subscriptions":{"eksper_analysis_5":[
+                {"store_transaction_id":"GPA.123","is_sandbox":false,"store":"play_store"}]}}}
             """);
-        when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("canonical-customer")))
+        when(http.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(JsonNode.class), eq("customer")))
                 .thenReturn(ResponseEntity.ok(body));
-        var result=new RevenueCatClient(http,"https://api.revenuecat.com/v1","secret").getCustomer("canonical-customer");
-        assertEquals("canonical-customer",result.originalAppUserId());
-        var receipt=result.subscriptions().getFirst();
-        assertEquals("eksper_pro_monthly:monthly",receipt.productId());
-        assertTrue(receipt.sandbox());
-        assertFalse(receipt.autoRenewing());
-        assertEquals(java.time.Instant.parse("2026-10-27T09:07:00Z"),receipt.accessEndsAt());
-        assertEquals("GPA.verified..3",receipt.storeTransactionId());
-        assertEquals("GPA.verified",receipt.originalTransactionId());
+        var customer = new RevenueCatClient(http, "https://api.revenuecat.com/v1", "key").getCustomer("customer");
+        assertEquals(1, customer.purchases().size());
+        assertEquals("GPA.123", customer.purchases().getFirst().transactionId());
+        assertEquals(java.time.Instant.ofEpochMilli(1792404020000L), customer.observedAt());
     }
 
-    @Test void subscriptionWithUnknownEnvironmentIsRejected() {
-        var http=mock(RestTemplate.class);
-        var body=new ObjectMapper().readTree("""
-                {"subscriber":{"subscriptions":{"eksper_pro_monthly":{"is_sandbox":"false"}}}}
-                """);
-        when(http.exchange(anyString(),eq(HttpMethod.GET),any(HttpEntity.class),eq(JsonNode.class),eq("customer")))
-                .thenReturn(ResponseEntity.ok(body));
-        assertThrows(com.gorkem.vehicle_inspector.exception.BillingProviderException.class,
-                () -> new RevenueCatClient(http,"https://api.revenuecat.com/v1","secret").getCustomer("customer"));
-    }
     @Test void unknownEnvironmentNeverDefaultsToProduction() {
         for (String flag : new String[]{"null", "\"false\"", "1"}) {
             var http = mock(RestTemplate.class);

@@ -74,8 +74,5 @@ class ExternalRequestRateLimitTest {
         @Bean com.gorkem.vehicle_inspector.service.CreditWalletService wallets() {
             return mock(com.gorkem.vehicle_inspector.service.CreditWalletService.class);
         }
-        @Bean com.gorkem.vehicle_inspector.service.AnalysisCreditService analysisCredits() {
-            return mock(com.gorkem.vehicle_inspector.service.AnalysisCreditService.class);
-        }
     }
 }

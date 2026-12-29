@@ -11,8 +11,7 @@ import java.util.*;
 @Component
 public class BillingReconciliationStore {
     private final JdbcTemplate jdbc;
-    private final String zone;
-    public BillingReconciliationStore(JdbcTemplate jdbc,java.time.Clock clock) { this.jdbc=jdbc;this.zone=clock.getZone().getId(); }
+    public BillingReconciliationStore(JdbcTemplate jdbc) { this.jdbc=jdbc; }
     public record Attempt(long userId, UUID token, long revision, Instant startedAt) {}
     public void signal(long userId, Instant eventAt, boolean production) {
         ensure(userId);
@@ -59,33 +58,23 @@ public class BillingReconciliationStore {
             UPDATE billing_reconciliation SET lease_token=NULL,lease_until=NULL,
               failure_count=CASE WHEN ? THEN LEAST(failure_count+1,20) ELSE 0 END,
               last_success_at=clock_timestamp(),next_attempt_at=CASE
-                WHEN EXISTS(SELECT 1 FROM billing_subscriptions b WHERE b.user_id=? AND NOT b.sandbox
-                  AND b.product_id IS NOT NULL AND b.current_period_ends_at>(clock_timestamp() AT TIME ZONE ?)-INTERVAL '30 days')
-                  OR tracked_until>clock_timestamp() THEN clock_timestamp()+(? * INTERVAL '1 minute')
+                WHEN tracked_until>clock_timestamp() THEN clock_timestamp()+(? * INTERVAL '1 minute')
                 WHEN EXISTS(SELECT 1 FROM credit_purchases p JOIN users u ON u.billing_customer_id=p.customer_id
                   WHERE u.id=? AND p.environment='PRODUCTION' AND p.account_id IS NOT NULL AND p.quantity>0)
                   THEN clock_timestamp()+(? * INTERVAL '1 minute')
                 ELSE NULL END
             WHERE user_id=? AND lease_token=?
-            """,providerFailure,attempt.userId(),zone,partial?60:360,attempt.userId(),partial?60:1440,attempt.userId(),attempt.token());
+            """,providerFailure,partial?60:360,attempt.userId(),partial?60:1440,attempt.userId(),attempt.token());
         if(partial) jdbc.update("""
             UPDATE billing_reconciliation SET next_attempt_at=clock_timestamp()
               +((CASE WHEN ? THEN LEAST(21600,60*power(2,LEAST(failure_count-1,9))) ELSE 60 END)+random()*15)*INTERVAL '1 second'
             WHERE user_id=? AND next_attempt_at IS NOT NULL
             """,providerFailure,attempt.userId());
-        // A renewal should not wait a full cadence after the paid/grace boundary.
-        jdbc.update("""
-            UPDATE billing_reconciliation r SET next_attempt_at=LEAST(r.next_attempt_at,
-                GREATEST(clock_timestamp()+INTERVAL '5 minutes',(b.current_period_ends_at AT TIME ZONE ?)+INTERVAL '1 minute'))
-            FROM billing_subscriptions b WHERE b.user_id=r.user_id AND r.user_id=? AND NOT b.sandbox
-              AND b.product_id IS NOT NULL AND b.current_period_ends_at>(clock_timestamp() AT TIME ZONE ?)
-            """,zone,attempt.userId(),zone);
     }
     public void sandboxOnly(Attempt attempt) {
         jdbc.update("""
             UPDATE billing_reconciliation r SET tracked_until=NULL,next_attempt_at=NULL
             WHERE user_id=? AND lease_token=?
-              AND NOT EXISTS(SELECT 1 FROM billing_subscriptions b WHERE b.user_id=r.user_id AND NOT b.sandbox AND b.product_id IS NOT NULL)
               AND NOT EXISTS(SELECT 1 FROM credit_purchases p JOIN users u ON u.billing_customer_id=p.customer_id
                 WHERE u.id=r.user_id AND p.environment='PRODUCTION' AND p.account_id IS NOT NULL AND p.quantity>0)
             """,attempt.userId(),attempt.token());
@@ -95,26 +84,13 @@ public class BillingReconciliationStore {
             UPDATE billing_reconciliation SET lease_token=NULL,lease_until=NULL,
               failure_count=LEAST(failure_count+1,20),
               next_attempt_at=CASE WHEN next_attempt_at IS NOT NULL OR tracked_until>clock_timestamp()
-                OR EXISTS(SELECT 1 FROM billing_subscriptions b WHERE b.user_id=billing_reconciliation.user_id
-                  AND NOT b.sandbox AND b.product_id IS NOT NULL)
                 THEN clock_timestamp()+(CASE WHEN ? AND revision<>? THEN 5
                 ELSE LEAST(21600,60*power(2,LEAST(failure_count,9))) END
                 + random()*15)*INTERVAL '1 second' ELSE NULL END
             WHERE user_id=? AND lease_token=?
             """,stale,attempt.revision(),attempt.userId(),attempt.token());
     }
-    /** Indexed paid sources only. Also discovers rows written by an overlapping previous backend. */
     public void discover() {
-        jdbc.update("""
-            INSERT INTO billing_reconciliation(user_id,next_attempt_at)
-            SELECT user_id,clock_timestamp() FROM billing_subscriptions
-            WHERE NOT sandbox AND product_id IS NOT NULL AND
-              current_period_ends_at>(clock_timestamp() AT TIME ZONE ?)-INTERVAL '30 days'
-              AND NOT EXISTS(SELECT 1 FROM billing_reconciliation r
-                WHERE r.user_id=billing_subscriptions.user_id AND r.next_attempt_at IS NOT NULL)
-            ON CONFLICT(user_id) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at
-              WHERE billing_reconciliation.next_attempt_at IS NULL
-            """,zone);
         jdbc.update("""
             INSERT INTO billing_reconciliation(user_id,next_attempt_at)
             SELECT DISTINCT u.id,statement_timestamp() FROM credit_purchases p

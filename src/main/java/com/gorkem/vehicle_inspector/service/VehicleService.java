@@ -22,7 +22,7 @@ public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
     private final VehicleAccessService vehicleAccess;
-    private final SubscriptionService subscriptionService;
+    private final CreditWalletService creditWallets;
     private final UserLookup userLookup;
     private final VehicleTrackingInitializer trackingInitializer;
     private final VehicleMileageRecordRepository mileageRecords;
@@ -31,7 +31,7 @@ public class VehicleService {
     public VehicleService(
             VehicleRepository vehicleRepository,
             VehicleAccessService vehicleAccess,
-            SubscriptionService subscriptionService,
+            CreditWalletService creditWallets,
             UserLookup userLookup,
             VehicleTrackingInitializer trackingInitializer,
             VehicleMileageRecordRepository mileageRecords,
@@ -39,7 +39,7 @@ public class VehicleService {
     ) {
         this.vehicleRepository = vehicleRepository;
         this.vehicleAccess = vehicleAccess;
-        this.subscriptionService = subscriptionService;
+        this.creditWallets = creditWallets;
         this.userLookup = userLookup;
         this.trackingInitializer = trackingInitializer;
         this.mileageRecords = mileageRecords;
@@ -66,7 +66,7 @@ public class VehicleService {
             );
         }
 
-        long activeCount = subscriptionService.validateVehicleLimit(user);
+        long activeCount = creditWallets.validateSlots(user);
         Vehicle vehicle = VehicleMapper.toEntity(request, user);
         vehicle.setPrimaryVehicle(activeCount == 0);
 

@@ -3,17 +3,11 @@ package com.gorkem.vehicle_inspector;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gorkem.vehicle_inspector.client.RevenueCatClient;
 import com.gorkem.vehicle_inspector.client.RevenueCatCustomer;
-import com.gorkem.vehicle_inspector.client.RevenueCatSubscription;
-import com.gorkem.vehicle_inspector.entity.BillingSubscription;
-import com.gorkem.vehicle_inspector.entity.BillingSubscriptionStatus;
-import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
-import com.gorkem.vehicle_inspector.repository.BillingSubscriptionRepository;
 import com.gorkem.vehicle_inspector.repository.BillingWebhookEventRepository;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.BillingService;
 import com.gorkem.vehicle_inspector.service.CreditWalletService;
-import com.gorkem.vehicle_inspector.service.SubscriptionService;
 import com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,9 +36,7 @@ class BillingServiceTest {
     );
 
     @Mock private UserRepository users;
-    @Mock private BillingSubscriptionRepository subscriptions;
     @Mock private BillingWebhookEventRepository webhookEvents;
-    @Mock private SubscriptionService subscriptionService;
     @Mock private RevenueCatClient revenueCatClient;
     @Mock private RevenueCatWebhookVerifier webhookVerifier;
 
@@ -61,174 +53,38 @@ class BillingServiceTest {
         lenient().when(users.findByEmailForUpdate(anyString())).thenAnswer(i -> users.findByEmail(i.getArgument(0)));
         lenient().when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         lenient().when(users.findByBillingCustomerIdForUpdate(any())).thenAnswer(i -> users.findByBillingCustomerId(i.getArgument(0)));
-        lenient().when(subscriptions.findByUserId(7L))
-                .thenReturn(Optional.empty());
-        lenient().when(subscriptionService.getEffectivePlan(user))
-                .thenAnswer(invocation -> user.getSubscriptionPlan());
-
         service = new BillingService(
                 users,
-                subscriptions,
                 webhookEvents,
-                subscriptionService,
                 revenueCatClient,
                 webhookVerifier,
                 new ObjectMapper(),
                 CLOCK
         );
         BillingTestSupport.unit(service);
-    }
-
-    @Test
-    void walletCatalogKeepsExistingProStatusWithoutReopeningSubscriptionSales() {
+        ReflectionTestUtils.setField(service, "billingJdbc", mock(org.springframework.jdbc.core.JdbcTemplate.class));
         ReflectionTestUtils.setField(service, "creditWallets", mock(CreditWalletService.class));
-        user.setSubscriptionPlan(SubscriptionPlan.PRO);
+    }
+
+    @Test
+    void overviewPreservesOnlyTheReleasedClientCreditAccountContract() {
         var overview = service.getOverview(user.getEmail());
-        assertEquals(SubscriptionPlan.PRO, overview.status().currentPlan());
-        assertEquals(List.of(SubscriptionPlan.FREE), overview.plans().stream().map(plan -> plan.plan()).toList());
-    }
-
-    @Test
-    void activeStoreSubscriptionShouldUpgradeUser() {
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_pro_monthly",
-                        true,
-                        false,
-                        false,
-                        Instant.parse("2026-10-16T09:00:00Z")
-                )));
-
-        service.sync(" TEST@EXAMPLE.COM ");
-
-        assertEquals(SubscriptionPlan.PRO, user.getSubscriptionPlan());
-        assertEquals(
-                java.time.LocalDateTime.parse("2026-10-16T09:00:00"),
-                user.getSubscriptionExpiresAt()
-        );
-
-        ArgumentCaptor<BillingSubscription> captor =
-                ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(captor.capture());
-        assertEquals(BillingSubscriptionStatus.ACTIVE, captor.getValue().getStatus());
-        assertTrue(captor.getValue().isAutoRenewing());
-    }
-
-    @Test
-    void cancelledSubscriptionShouldKeepAccessUntilPeriodEnd() {
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_plus_monthly",
-                        false,
-                        false,
-                        false,
-                        Instant.parse("2026-09-20T09:00:00Z")
-                )));
-
-        service.sync("test@example.com");
-
-        assertEquals(SubscriptionPlan.PLUS, user.getSubscriptionPlan());
-        ArgumentCaptor<BillingSubscription> captor =
-                ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(captor.capture());
-        assertEquals(BillingSubscriptionStatus.CANCELLED, captor.getValue().getStatus());
-    }
-
-    @Test
-    void cancelledProShouldRetainBenefitsUntilPaidPeriodEnds() {
-        Instant periodEnd = Instant.parse("2026-10-16T09:00:00Z");
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_pro_monthly", false, false, false, periodEnd)));
-
-        service.sync("test@example.com");
-
-        assertEquals(SubscriptionPlan.PRO, user.getSubscriptionPlan());
-        assertEquals(java.time.LocalDateTime.parse("2026-10-16T09:00:00"),
-                user.getSubscriptionExpiresAt());
-        ArgumentCaptor<BillingSubscription> saved =
-                ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(saved.capture());
-        assertEquals(BillingSubscriptionStatus.CANCELLED, saved.getValue().getStatus());
-        assertFalse(saved.getValue().isAutoRenewing());
-        assertEquals(java.time.LocalDateTime.parse("2026-10-16T09:00:00"),
-                saved.getValue().getCurrentPeriodEndsAt());
-    }
-
-    @Test
-    void cancellationAfterPaidPeriodShouldExpireImmediately() {
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_plus_monthly", false, false, false,
-                        Instant.parse("2026-09-15T09:00:00Z"))));
-
-        service.sync("test@example.com");
-
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-        ArgumentCaptor<BillingSubscription> saved =
-                ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(saved.capture());
-        assertEquals(BillingSubscriptionStatus.EXPIRED, saved.getValue().getStatus());
-    }
-
-    @Test
-    void expiredOrRefundedSubscriptionShouldReturnUserToFree() {
-        user.setSubscriptionPlan(SubscriptionPlan.PRO);
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_pro_monthly",
-                        false,
-                        false,
-                        true,
-                        Instant.parse("2026-10-16T09:00:00Z")
-                )));
-
-        service.sync("test@example.com");
-
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-        assertNull(user.getSubscriptionStartedAt());
-        assertNull(user.getSubscriptionExpiresAt());
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
-            "INITIAL_PURCHASE,eksper_business_monthly",
-            "CANCELLATION,eksper_analysis_5_business",
-            "NON_RENEWING_PURCHASE,unrecognized_item"
-    })
-    void retiredOrUnknownEventIsAuthenticatedAndRecordedOnceWithoutResolvingAliases(String type, String sku) {
-        String body = """
-                {"event":{"id":"obsolete","type":"%s","environment":"PRODUCTION","product_id":"%s",
-                "app_user_id":"former","aliases":["%s"],"transaction_id":"old-123"}}
-                """.formatted(type, sku, user.getBillingCustomerId());
-        when(webhookEvents.existsByProviderEventIdAndEnvironmentIn(eq("obsolete"), any())).thenReturn(false, true);
-
-        service.processRevenueCatWebhook("Bearer secret", "signature", body);
-        service.processRevenueCatWebhook("Bearer secret", "signature", body);
-
-        verify(webhookVerifier, times(2)).verify("Bearer secret", "signature", body);
-        verify(webhookEvents).save(any());
-        verifyNoInteractions(users, subscriptions, revenueCatClient);
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
+        assertEquals(user.getBillingCustomerId(), overview.status().billingCustomerId());
+        assertEquals("FREE", overview.status().legacyPlan());
+        assertTrue(overview.legacyCatalog().isEmpty());
     }
 
     @Test
     void duplicateWebhookShouldBeAcknowledgedWithoutSecondSync() {
         String body = """
-                {"event":{"id":"event-1","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s"}}
+                {"event":{"id":"event-1","type":"TRANSFER","environment":"PRODUCTION","app_user_id":"%s"}}
                 """.formatted(user.getBillingCustomerId());
         when(webhookEvents.existsByProviderEventIdAndEnvironmentIn(eq("event-1"), any()))
                 .thenReturn(false, true);
         when(users.findByBillingCustomerId(user.getBillingCustomerId()))
                 .thenReturn(Optional.of(user));
         when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_plus_monthly",
-                        true,
-                        false,
-                        false,
-                        Instant.parse("2026-10-16T09:00:00Z")
-                )));
+                .thenReturn(new RevenueCatCustomer(List.of(), CLOCK.instant()));
 
         service.processRevenueCatWebhook("Bearer secret", "signature", body);
         service.processRevenueCatWebhook("Bearer secret", "signature", body);
@@ -242,7 +98,6 @@ class BillingServiceTest {
 
     @Test
     void transferWebhookShouldRefreshBothPreviousAndNewCustomer() {
-        user.setSubscriptionPlan(SubscriptionPlan.PRO);
         User destination = new User(
                 "Destination User",
                 "destination@example.com",
@@ -271,32 +126,15 @@ class BillingServiceTest {
                 .thenReturn(Optional.of(destination));
         when(users.findByEmailForUpdate(destination.getEmail())).thenReturn(Optional.of(destination));
         when(users.findByIdForUpdate(8L)).thenReturn(Optional.of(destination));
-        when(subscriptions.findByUserId(8L)).thenReturn(Optional.empty());
         when(revenueCatClient.getCustomer(user.getBillingCustomerId()))
-                .thenReturn(new RevenueCatCustomer(List.of(), List.of(), null));
+                .thenReturn(new RevenueCatCustomer(List.of(), CLOCK.instant()));
         when(revenueCatClient.getCustomer(destination.getBillingCustomerId()))
-                .thenReturn(customer(subscription(
-                        "eksper_plus_monthly",
-                        true,
-                        false,
-                        false,
-                        Instant.parse("2026-10-16T09:00:00Z")
-                )));
+                .thenReturn(new RevenueCatCustomer(List.of(), CLOCK.instant()));
 
         service.processRevenueCatWebhook("Bearer secret", "signature", body);
 
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-        assertEquals(SubscriptionPlan.PLUS, destination.getSubscriptionPlan());
         verify(revenueCatClient).getCustomer(user.getBillingCustomerId());
         verify(revenueCatClient).getCustomer(destination.getBillingCustomerId());
-    }
-
-    private RevenueCatCustomer customer(RevenueCatSubscription subscription) {
-        return new RevenueCatCustomer(
-                List.of(subscription),
-                List.of(),
-                "https://apps.apple.com/account/subscriptions"
-        );
     }
 
     @Test
@@ -371,72 +209,6 @@ class BillingServiceTest {
     }
 
     @Test
-    void sandboxSubscriptionsAreRejectedEvenForAuthorizedConsumableTesters() {
-        var testSubscription = new RevenueCatSubscription("eksper_pro_monthly", CLOCK.instant(),
-                CLOCK.instant().plusSeconds(3600), null, true, false, false, true, "play_store");
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(customer(testSubscription));
-        var result = service.sync(user.getEmail());
-        assertEquals("SANDBOX_REJECTED", result.status().verificationStatus());
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-        ReflectionTestUtils.setField(service, "sandboxPolicy", new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
-        service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-    }
-
-    @Test
-    void productionProSyncRecoversDelayedWebhookAndIgnoresSandboxSubscription() {
-        var production = subscription("eksper_pro_monthly:monthly", true, false, false,
-                CLOCK.instant().plusSeconds(3600));
-        var sandbox = new RevenueCatSubscription("eksper_business_monthly", CLOCK.instant(),
-                CLOCK.instant().plusSeconds(7200), null, true, false, false, true, "play_store");
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(
-                new RevenueCatCustomer(List.of(sandbox, production), List.of(), null));
-
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.PRO, result.status().currentPlan());
-        assertEquals("VERIFIED", result.status().verificationStatus());
-        var saved = ArgumentCaptor.forClass(BillingSubscription.class);
-        verify(subscriptions).save(saved.capture());
-        assertFalse(saved.getValue().isSandbox());
-        assertEquals("eksper_pro_monthly:monthly", saved.getValue().getProductId());
-        verify(revenueCatClient).getCustomer(user.getBillingCustomerId());
-        verifyNoInteractions(webhookEvents);
-    }
-
-    @Test
-    void sandboxSubscriptionWebhookNeverCreatesProductionEntitlements() {
-        service.processRevenueCatWebhook("secret", null, """
-                {"event":{"id":"sandbox-business","type":"INITIAL_PURCHASE","environment":"SANDBOX",
-                "app_user_id":"%s","product_id":"eksper_business_monthly"}}
-                """.formatted(user.getBillingCustomerId()));
-        verifyNoInteractions(revenueCatClient, subscriptions);
-        verify(webhookEvents).save(any());
-        assertEquals(SubscriptionPlan.FREE, user.getSubscriptionPlan());
-    }
-
-    @Test
-    void sandboxSubscriptionRejectionPreservesAnExistingProductionPersonalPlan() {
-        var production = subscription("eksper_plus_monthly", true, false, false,
-                CLOCK.instant().plusSeconds(3600));
-        var sandbox = new RevenueCatSubscription("eksper_pro_monthly", CLOCK.instant(),
-                CLOCK.instant().plusSeconds(7200), null, true, false, false, true, "play_store");
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(
-                new RevenueCatCustomer(List.of(production, sandbox), List.of(), null));
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.PLUS, result.status().currentPlan());
-        assertEquals("SANDBOX_REJECTED", result.status().verificationStatus());
-    }
-
-    @Test
-    void unrecognizedSkuCannotGrantAnyPlan() {
-        when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(customer(
-                subscription("eksper_business_monthly", true, false, false, CLOCK.instant().plusSeconds(3600))));
-        var result = service.sync(user.getEmail());
-        assertEquals(SubscriptionPlan.FREE, result.status().currentPlan());
-        assertEquals("NO_ACTIVE_SUBSCRIPTION", result.status().verificationStatus());
-    }
-
-    @Test
     void syncSkipsSandboxConsumablesAndPreservesRealPurchaseProcessing() {
         var credits = mock(CreditWalletService.class);
         ReflectionTestUtils.setField(service, "creditWallets", credits);
@@ -445,7 +217,7 @@ class BillingServiceTest {
         var realPurchase = new com.gorkem.vehicle_inspector.client.RevenueCatPurchase(
                 "eksper_analysis_5", "real-order", CLOCK.instant(), false, "play_store", false);
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(
-                new RevenueCatCustomer(List.of(), List.of(testPurchase, realPurchase), null));
+                new RevenueCatCustomer(List.of(testPurchase, realPurchase), null));
         service.sync(user.getEmail());
         verify(credits).lockPurchases(List.of("test-order","real-order"));
         verify(credits).reconcilePurchaseState(eq(user),eq("eksper_analysis_5"),eq("real-order"),any(),eq(false),isNull(),any(),eq(false));
@@ -465,7 +237,7 @@ class BillingServiceTest {
                 "transaction_id":"store-order","purchased_at_ms":1792400400000}}
                 """.formatted(user.getBillingCustomerId()));
         when(revenueCatClient.getCustomer(user.getBillingCustomerId())).thenReturn(new RevenueCatCustomer(
-                List.of(), List.of(new com.gorkem.vehicle_inspector.client.RevenueCatPurchase(
+                List.of(new com.gorkem.vehicle_inspector.client.RevenueCatPurchase(
                 "eksper_analysis_5", "store-order", CLOCK.instant(), true, "play_store")), null));
         service.sync(user.getEmail());
         verify(credits, times(2)).purchase(eq(user), eq("eksper_analysis_5"), eq("store-order"), any(), eq(false), eq(true));
@@ -509,25 +281,5 @@ class BillingServiceTest {
         assertThrows(com.gorkem.vehicle_inspector.exception.InvalidBillingWebhookException.class,
                 () -> service.processRevenueCatWebhook("bad", "bad", "{}"));
         verifyNoInteractions(users, webhookEvents, revenueCatClient);
-    }
-
-    private RevenueCatSubscription subscription(
-            String productId,
-            boolean autoRenewing,
-            boolean billingIssue,
-            boolean refunded,
-            Instant expiresAt
-    ) {
-        return new RevenueCatSubscription(
-                productId,
-                Instant.parse("2026-09-16T09:00:00Z"),
-                expiresAt,
-                null,
-                autoRenewing,
-                billingIssue,
-                refunded,
-                false,
-                "app_store"
-        );
     }
 }

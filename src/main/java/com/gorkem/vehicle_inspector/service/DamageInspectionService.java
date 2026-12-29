@@ -12,7 +12,6 @@ import com.gorkem.vehicle_inspector.mapper.DamageInspectionMapper;
 import com.gorkem.vehicle_inspector.mapper.InspectionLlmMapper;
 import com.gorkem.vehicle_inspector.mapper.InspectionReportMapper;
 import com.gorkem.vehicle_inspector.repository.DamageInspectionRepository;
-import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.service.report.GeminiInspectionReportService;
 
 import org.slf4j.Logger;
@@ -38,8 +37,7 @@ import java.util.Set;
 
 @Service
 public class DamageInspectionService {
-    @Autowired
-    private CreditWalletService creditWallets;
+    private final CreditWalletService creditWallets;
 
     private static final Logger log =
             LoggerFactory.getLogger(
@@ -50,15 +48,12 @@ public class DamageInspectionService {
     private final VehicleAccessService vehicleAccess;
     private final UserLookup userLookup;
     private final InspectionAccessService inspectionAccessService;
-    private final UserRepository userRepository;
     private final Clock clock;
     private final FileStorageService fileStorageService;
     private final AiAnalysisClient aiAnalysisClient;
     private final GeminiInspectionReportService
             geminiInspectionReportService;
     private final TransactionTemplate transactionTemplate;
-    private final SubscriptionService subscriptionService;
-    private final AnalysisCreditService analysisCreditService;
     private static final int MAX_STORED_INSPECTIONS = 20;
 
     @Autowired
@@ -67,14 +62,12 @@ public class DamageInspectionService {
             VehicleAccessService vehicleAccess,
             UserLookup userLookup,
             InspectionAccessService inspectionAccessService,
-            UserRepository userRepository,
             Clock clock,
             FileStorageService fileStorageService,
             AiAnalysisClient aiAnalysisClient,
             GeminiInspectionReportService geminiInspectionReportService,
             PlatformTransactionManager transactionManager,
-            SubscriptionService subscriptionService,
-            AnalysisCreditService analysisCreditService
+            CreditWalletService creditWallets
     ) {
         this.inspectionRepository =
                 inspectionRepository;
@@ -84,7 +77,6 @@ public class DamageInspectionService {
 
         this.userLookup = userLookup;
         this.inspectionAccessService = inspectionAccessService;
-        this.userRepository = userRepository;
         this.clock = clock;
 
         this.fileStorageService =
@@ -101,29 +93,7 @@ public class DamageInspectionService {
                         transactionManager
                 );
 
-        this.subscriptionService =
-                subscriptionService;
-        this.analysisCreditService = analysisCreditService;
-    }
-
-    public DamageInspectionService(
-            DamageInspectionRepository inspectionRepository,
-            VehicleAccessService vehicleAccess,
-            UserLookup userLookup,
-            InspectionAccessService inspectionAccessService,
-            UserRepository userRepository,
-            Clock clock,
-            FileStorageService fileStorageService,
-            AiAnalysisClient aiAnalysisClient,
-            GeminiInspectionReportService geminiInspectionReportService,
-            PlatformTransactionManager transactionManager,
-            SubscriptionService subscriptionService
-    ) {
-        this(inspectionRepository, vehicleAccess, userLookup,
-                inspectionAccessService, userRepository,
-                clock, fileStorageService, aiAnalysisClient,
-                geminiInspectionReportService, transactionManager,
-                subscriptionService, null);
+        this.creditWallets = creditWallets;
     }
 
     private DamageInspectionResponse buildResponse(
@@ -531,10 +501,6 @@ public class DamageInspectionService {
             boolean requireContextImage,
             String vehicleRegion
     ) {
-        if (creditWallets == null) {
-            aiAnalysisClient.requireAvailable();
-            return analyzeWithReservedCredit(inspectionId,authenticatedEmail,true,vehicleRegion,null);
-        }
         User user=userLookup.requireUser(authenticatedEmail);
         DamageInspection initial=inspectionAccessService.requireInspection(inspectionId,user);
         if (initial.getStatus()==InspectionStatus.COMPLETED) {
@@ -640,9 +606,6 @@ public class DamageInspectionService {
                             }
 
                             validateNotProcessing(inspection);
-                            if (creditWallets == null && analysisCreditService == null) {
-                                validateAnalysisLimit(inspection, user);
-                            }
                             if (inspection.getStatus() == InspectionStatus.COMPLETED) {
                                 throw new IllegalStateException(
                                         "Bu inceleme tamamlandı. Yeni fotoğraf analizi için yeni bir inceleme oluşturun."
@@ -741,7 +704,6 @@ public class DamageInspectionService {
 
     private ImageQualityResponse validateWithCredit(Long inspectionId,String email,boolean contextImage) {
         aiAnalysisClient.requireAvailable();
-        if (creditWallets==null) return validateInspectionImageInternal(inspectionId,email,contextImage).quality();
         User user=userLookup.requireUser(email);
         var inspection=inspectionAccessService.requireInspection(inspectionId,user);
         var reservation=creditWallets.reserve(user,"ANALYSIS",
@@ -840,8 +802,6 @@ public class DamageInspectionService {
             AnalysisContext context,
             AiAnalysisResponse aiResponse
     ) {
-        boolean automaticReport = creditWallets != null || analysisCreditService == null
-                || aiResponse.getDamageSeverity() == DamageSeverity.NONE;
         java.util.UUID reportAttempt = transactionTemplate.execute(
                 status -> {
 
@@ -894,16 +854,14 @@ public class DamageInspectionService {
                     );
 
                     inspection.setReportStatus(
-                            automaticReport ? ReportStatus.PROCESSING : ReportStatus.PENDING
+                            ReportStatus.PROCESSING
                     );
 
                     inspection.setReportMessage(
-                            automaticReport ? "Hasar tespiti tamamlandı. Detaylı rapor hazırlanıyor."
-                                    : "Temel hasar tespiti tamamlandı. Detaylı AI raporunu istediğinizde oluşturabilirsiniz."
+                            "Hasar tespiti tamamland?. Detayl? rapor haz?rlan?yor."
                     );
 
-                    java.util.UUID attempt = automaticReport
-                            ? inspection.beginReport(LocalDateTime.now(clock)) : null;
+                    java.util.UUID attempt = inspection.beginReport(LocalDateTime.now(clock));
                     inspectionRepository.save(
                             inspection
                     );
@@ -912,9 +870,7 @@ public class DamageInspectionService {
         );
 
 
-        if (automaticReport) {
-            generateReportOutsideTransaction(context, reportAttempt);
-        }
+        generateReportOutsideTransaction(context, reportAttempt);
 
         DamageInspectionResponse response =
                 transactionTemplate.execute(
@@ -1238,7 +1194,6 @@ public class DamageInspectionService {
             Long inspectionId,
             String authenticatedEmail
     ) {
-        if (creditWallets==null) return regenerateReservedReport(inspectionId,authenticatedEmail,null);
         User user=userLookup.requireUser(authenticatedEmail);
         var initial=inspectionAccessService.requireInspection(inspectionId,user);
         if (initial.isReportAccessGranted() && initial.getReportStatus()==ReportStatus.COMPLETED)
@@ -1289,11 +1244,6 @@ public class DamageInspectionService {
                                         "İncelemeye ait görsel analiz sonucu "
                                                 + "bulunamadı."
                                 );
-                            }
-
-                            if (creditWallets == null && analysisCreditService != null
-                                    && inspection.getDamageSeverity() != DamageSeverity.NONE) {
-                                analysisCreditService.grantReportAccess(inspection, user);
                             }
 
                             inspection.setReportStatus(
@@ -1464,11 +1414,11 @@ public class DamageInspectionService {
     }
 
     private void validateNotProcessing(DamageInspection inspection) {
-        if (creditWallets!=null && inspection.getReportStatus()==ReportStatus.PROCESSING
+        if (inspection.getReportStatus()==ReportStatus.PROCESSING
                 && (inspection.getReportStartedAt()==null || inspection.getReportStartedAt().isBefore(LocalDateTime.now(clock).minusMinutes(10)))) {
             inspection.setReportStatus(ReportStatus.FAILED);
         }
-        if (creditWallets!=null && inspection.getStatus()==InspectionStatus.PROCESSING
+        if (inspection.getStatus()==InspectionStatus.PROCESSING
                 && inspection.getAnalysisStartedAt()!=null
                 && inspection.getAnalysisStartedAt().isBefore(LocalDateTime.now(clock).minusMinutes(10))) {
             inspection.setStatus(InspectionStatus.FAILED);
@@ -1477,39 +1427,6 @@ public class DamageInspectionService {
                 || inspection.getReportStatus() == ReportStatus.PROCESSING) {
             throw new IllegalStateException("İnceleme şu anda işleniyor. Lütfen tamamlanmasını bekleyin.");
         }
-    }
-
-    private void validateAnalysisLimit(DamageInspection inspection, User user) {
-        if (inspection.getStatus() == InspectionStatus.COMPLETED) {
-            throw new IllegalStateException(
-                    "Bu inceleme tamamlandı. Yeni fotoğraf analizi için yeni bir inceleme oluşturun.");
-        }
-
-        LocalDateTime startedAt = LocalDateTime.now(clock);
-        LocalDateTime previousStart = inspection.getAnalysisStartedAt();
-        boolean alreadyCountedThisMonth = previousStart != null
-                && previousStart.getYear() == startedAt.getYear()
-                && previousStart.getMonth() == startedAt.getMonth();
-
-        if (alreadyCountedThisMonth) {
-            return;
-        }
-
-        User lockedUser = userRepository.findByIdForUpdate(user.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
-        subscriptionService.validateMonthlyAnalysisLimit(
-                lockedUser,
-                startedAt
-        );
-
-        subscriptionService.recordAnalysisUsage(
-                lockedUser,
-                startedAt
-        );
-
-        inspection.setAnalysisStartedAt(
-                startedAt
-        );
     }
 
     private String normalizeCity(

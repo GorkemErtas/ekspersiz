@@ -60,7 +60,6 @@ class InspectionPersistenceTest {
     private UserRepository users;
     private PendingRegistrationRepository pendingRegistrations;
     private DamageInspectionService service;
-    private SubscriptionService subscriptions;
     private RegistrationService registrationService;
     private AccountDeletionService accountDeletionService;
     private PasswordEncoder passwordEncoder;
@@ -74,28 +73,21 @@ class InspectionPersistenceTest {
     private User personal;
     private Vehicle firstVehicle;
     private Vehicle secondVehicle;
-    private AnalysisUsageRepository usages;
+    private CreditWalletService wallets;
     private AiAssistantAccessRepository assistantAccesses;
     private AiAssistantDailyUsageRepository assistantDailyUsages;
-    private AiAssistantQuotaReservationRepository assistantReservations;
 
     @BeforeAll
     void startContext() {
         app = new AnnotationConfigApplicationContext(PersistenceConfig.class);
         tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
         jdbc = new JdbcTemplate(app.getBean(DataSource.class));
-        // Hibernate creates entities only; this legacy suite needs the real V21 operational SQL too.
-        jdbc.execute("DROP TABLE IF EXISTS billing_reconciliation,billing_provider_rate_limit,credit_purchases CASCADE");
-        jdbc.execute("DROP FUNCTION IF EXISTS billing_subscription_reconciliation_signal() CASCADE");
-        jdbc.execute("CREATE TABLE credit_purchases(transaction_id TEXT,product_id TEXT,customer_id TEXT,account_id TEXT,quantity INTEGER,environment TEXT,refunded BOOLEAN)");
-        try { jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration/V21__billing_reconciliation.sql"))); }
-        catch(java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+        wallets = app.getBean(CreditWalletService.class);
         inspections = app.getBean(DamageInspectionRepository.class);
         vehicles = app.getBean(VehicleRepository.class);
         users = app.getBean(UserRepository.class);
         pendingRegistrations = app.getBean(PendingRegistrationRepository.class);
         service = app.getBean(DamageInspectionService.class);
-        subscriptions = app.getBean(SubscriptionService.class);
         registrationService = app.getBean(RegistrationService.class);
         accountDeletionService = app.getBean(AccountDeletionService.class);
         passwordEncoder = app.getBean(PasswordEncoder.class);
@@ -104,10 +96,8 @@ class InspectionPersistenceTest {
         ai = app.getBean(AiAnalysisClient.class);
         reports = app.getBean(GeminiInspectionReportService.class);
         storage = app.getBean(FileStorageService.class);
-        usages = app.getBean(AnalysisUsageRepository.class);
         assistantAccesses = app.getBean(AiAssistantAccessRepository.class);
         assistantDailyUsages = app.getBean(AiAssistantDailyUsageRepository.class);
-        assistantReservations = app.getBean(AiAssistantQuotaReservationRepository.class);
     }
 
     @AfterAll
@@ -119,22 +109,21 @@ class InspectionPersistenceTest {
 
     @BeforeEach
     void seed() {
-        reset(ai, reports, storage, subscriptions, passwordEncoder,
+        reset(ai, reports, storage, passwordEncoder,
                 verificationCodes, emailService,
                 app.getBean(GeminiNearbyServiceSearchService.class), app.getBean(GooglePlacesClient.class));
         when(ai.validateImage(any(), anyString())).thenReturn(
                 new ImageQualityResponse(true, "SUITABLE", "Fotoğraf analiz için uygun."));
-        jdbc.execute("TRUNCATE TABLE pending_registrations, users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE TABLE pending_registrations, credit_accounts, users, billing_webhook_events RESTART IDENTITY CASCADE");
         tx.executeWithoutResult(status -> {
             owner = users.save(new User("Owner", "owner@example.com", "hash"));
-            owner.setSubscriptionPlan(SubscriptionPlan.PRO);
-            owner.setSubscriptionStartedAt(NOW.minusDays(1));
-            owner.setSubscriptionExpiresAt(NOW.plusDays(29));
             member = users.save(new User("Member", "member@example.com", "hash"));
             personal = users.save(new User("Personal", "personal@example.com", "hash"));
             firstVehicle = vehicles.save(new Vehicle("35TEST01", "Brand", "Model", 2022, 1000, owner));
             secondVehicle = vehicles.save(new Vehicle("35TEST02", "Brand", "Model", 2022, 1000, owner));
         });
+        wallets.account(owner);
+        jdbc.update("UPDATE credit_wallets SET permanent=10 WHERE account_id=? AND resource='ANALYSIS'", "user:"+owner.getId());
         when(storage.resolveStoredFile(anyString())).thenReturn(Path.of("test.jpg"));
         when(passwordEncoder.encode(anyString()))
                 .thenAnswer(call -> "encoded-" + call.getArgument(0));
@@ -180,32 +169,28 @@ class InspectionPersistenceTest {
 
     private BillingFixture billingFixture(boolean sandbox) {
         var testers = new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(sandbox ? personal.getBillingCustomerId() : "");
-        var plans = new SubscriptionService(usages,vehicles,CLOCK);
         var provider = mock(com.gorkem.vehicle_inspector.client.RevenueCatClient.class);
-        var billing = new BillingService(users,app.getBean(BillingSubscriptionRepository.class),
-                app.getBean(BillingWebhookEventRepository.class),plans,provider,
+        var billing = new BillingService(users,app.getBean(BillingWebhookEventRepository.class),provider,
                 new com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier("verified-hook","",CLOCK),
                 new com.fasterxml.jackson.databind.ObjectMapper(),CLOCK);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"sandboxPolicy",testers);
         org.springframework.test.util.ReflectionTestUtils.setField(billing,"billingJdbc",jdbc);
+        org.springframework.test.util.ReflectionTestUtils.setField(billing,"creditWallets",wallets);
         BillingTestSupport.persistence(billing,app.getBean(PlatformTransactionManager.class),jdbc);
         return new BillingFixture(billing,provider);
     }
 
-    private com.gorkem.vehicle_inspector.client.RevenueCatCustomer planReceipt(boolean sandbox) {
-        return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(
-                new com.gorkem.vehicle_inspector.client.RevenueCatSubscription("eksper_pro_monthly:monthly",
-                        CLOCK.instant(),CLOCK.instant().plusSeconds(3600),null,true,false,false,sandbox,"play_store")),
-                List.of(),null,personal.getBillingCustomerId(),CLOCK.instant().plusSeconds(5));
+    private com.gorkem.vehicle_inspector.client.RevenueCatCustomer snapshot() {
+        return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),CLOCK.instant().plusSeconds(5));
     }
 
-    @Test void concurrentSyncReturnsPendingAndLaterRefreshCanApplyExpiry() throws Exception {
+    @Test void concurrentSyncReturnsPendingAndLaterRefreshCanComplete() throws Exception {
         var fixture = billingFixture(false);
         var firstProvider = new CountDownLatch(1); var releaseProvider = new CountDownLatch(1);
         var secondStarted = new CountDownLatch(1); var calls = new java.util.concurrent.atomic.AtomicInteger();
         when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenAnswer(i -> {
-            if(calls.incrementAndGet()==1) { firstProvider.countDown(); assertTrue(releaseProvider.await(5,TimeUnit.SECONDS)); return planReceipt(false); }
-            return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),List.of(),null,null,CLOCK.instant().plusSeconds(10));
+            if(calls.incrementAndGet()==1) { firstProvider.countDown(); assertTrue(releaseProvider.await(5,TimeUnit.SECONDS)); return snapshot(); }
+            return new com.gorkem.vehicle_inspector.client.RevenueCatCustomer(List.of(),CLOCK.instant().plusSeconds(10));
         });
         var pool=Executors.newFixedThreadPool(2);
         try {
@@ -218,15 +203,14 @@ class InspectionPersistenceTest {
             releaseProvider.countDown();
             first.get(10,TimeUnit.SECONDS);
             fixture.billing().sync(personal.getEmail());
-            assertEquals(SubscriptionPlan.FREE,users.findById(personal.getId()).orElseThrow().getSubscriptionPlan());
         } finally { releaseProvider.countDown(); pool.shutdownNow(); }
     }
 
-    @Test void concurrentDuplicateWebhookCommitsOnlyOneVerifiedSubscriptionEvent() throws Exception {
+    @Test void concurrentDuplicateWebhookCommitsOnlyOneTransferEvent() throws Exception {
         var fixture=billingFixture(true);
-        when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(planReceipt(false));
+        when(fixture.provider().getCustomer(personal.getBillingCustomerId())).thenReturn(snapshot());
         String event="""
-                {"event":{"id":"duplicate-pro","type":"RENEWAL","environment":"PRODUCTION","app_user_id":"%s"}}
+                {"event":{"id":"duplicate-pro","type":"TRANSFER","environment":"PRODUCTION","app_user_id":"%s"}}
                 """.formatted(personal.getBillingCustomerId());
         var pool=Executors.newFixedThreadPool(2); var gate=new CountDownLatch(1);
         try {
@@ -237,20 +221,16 @@ class InspectionPersistenceTest {
             gate.countDown(); for(var job:jobs) job.get(10,TimeUnit.SECONDS);
             verify(fixture.provider(),times(1)).getCustomer(personal.getBillingCustomerId());
             assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM billing_webhook_events WHERE provider_event_id='duplicate-pro'",Integer.class));
-            assertEquals(SubscriptionPlan.PRO,users.findById(personal.getId()).orElseThrow().getSubscriptionPlan());
         } finally { pool.shutdownNow(); }
     }
 
     @Test
     void accountDeletionRemovesPersonalVehicleAndInspectionData() {
         Long userId = personal.getId();
-        UUID reservationId = UUID.randomUUID();
 
         tx.executeWithoutResult(status -> {
             assistantAccesses.save(new AiAssistantAccess(personal, NOW));
             assistantDailyUsages.save(new AiAssistantDailyUsage(personal, NOW.toLocalDate(), NOW));
-            assistantReservations.save(new AiAssistantQuotaReservation(
-                    reservationId, personal, NOW.toLocalDate(), NOW, NOW.plusMinutes(5)));
             // An unrelated user's assistant entitlement must remain untouched.
             assistantAccesses.save(new AiAssistantAccess(owner, NOW));
         });
@@ -283,7 +263,6 @@ class InspectionPersistenceTest {
         assertTrue(vehicles.findById(vehicleId).isPresent());
         assertTrue(assistantAccesses.findByUserId(userId).isPresent());
         assertTrue(assistantDailyUsages.findByUserIdAndUsageDate(userId, NOW.toLocalDate()).isPresent());
-        assertTrue(assistantReservations.existsById(reservationId));
         assertFalse(
                 inspections
                         .findAllByVehicleIdOrderByCreatedAtDesc(vehicleId)
@@ -298,7 +277,6 @@ class InspectionPersistenceTest {
         assertTrue(vehicles.findById(vehicleId).isEmpty());
         assertTrue(assistantAccesses.findByUserId(userId).isEmpty());
         assertTrue(assistantDailyUsages.findByUserIdAndUsageDate(userId, NOW.toLocalDate()).isEmpty());
-        assertFalse(assistantReservations.existsById(reservationId));
         assertTrue(assistantAccesses.findByUserId(owner.getId()).isPresent());
         assertTrue(
                 inspections
@@ -312,6 +290,8 @@ class InspectionPersistenceTest {
 
     @Test
     void personalAccountKeepsOnlyLatestTwentyInspections() {
+        wallets.account(personal);
+        jdbc.update("UPDATE credit_wallets SET permanent=1 WHERE account_id=? AND resource='ANALYSIS'", "user:"+personal.getId());
         tx.executeWithoutResult(status -> {
             Vehicle personalVehicle =
                     vehicles.save(
@@ -496,14 +476,7 @@ class InspectionPersistenceTest {
                 ).getReportStatus()
         );
 
-        assertEquals(
-                1L,
-                usages.countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        owner.getId(),
-                        START,
-                        START.plusDays(1)
-                )
-        );
+        assertEquals(9, wallets.account(owner).balances().get("ANALYSIS").available());
 
         tx.executeWithoutResult(status ->
                 vehicles.findById(firstVehicle.getId())
@@ -564,7 +537,7 @@ class InspectionPersistenceTest {
     }
 
     @Test
-    void concurrentSubscriptionUpdateCannotRestoreOldCredentialGeneration() throws Exception {
+    void concurrentBillingIdentityUpdateCannotRestoreOldCredentialGeneration() throws Exception {
         CountDownLatch loaded = new CountDownLatch(1);
         CountDownLatch resetDone = new CountDownLatch(1);
         ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -574,7 +547,7 @@ class InspectionPersistenceTest {
                 loaded.countDown();
                 try { assertTrue(resetDone.await(10, TimeUnit.SECONDS)); }
                 catch (InterruptedException exception) { throw new RuntimeException(exception); }
-                staleUser.setSubscriptionPlan(SubscriptionPlan.PRO);
+                staleUser.ensureBillingCustomerId();
                 users.save(staleUser);
             }));
             assertTrue(loaded.await(10, TimeUnit.SECONDS));
@@ -584,22 +557,15 @@ class InspectionPersistenceTest {
             });
             resetDone.countDown(); billing.get(10, TimeUnit.SECONDS);
             User result = users.findById(personal.getId()).orElseThrow();
+            assertNotNull(result.getBillingCustomerId());
             assertEquals(1, result.getAuthVersion()); assertEquals("reset-hash", result.getPassword());
-            assertEquals(SubscriptionPlan.PRO, result.getSubscriptionPlan());
         } finally { resetDone.countDown(); pool.shutdownNow(); }
     }
 
     @Test
     void parallelRequestsCannotConsumeTheLastAnalysisTogether() throws Exception {
         Long[] ids = tx.execute(status -> {
-            for (int i = 0; i < 9; i++) {
-                usages.save(
-                        AnalysisUsage.forUser(
-                                owner,
-                                NOW
-                        )
-                );
-            }
+            jdbc.update("UPDATE credit_wallets SET permanent=1 WHERE account_id=? AND resource='ANALYSIS'", "user:"+owner.getId());
             return new Long[]{
                     saveInspection(firstVehicle, owner, null, InspectionStatus.PENDING).getId(),
                     saveInspection(secondVehicle, member, null, InspectionStatus.PENDING).getId()
@@ -607,37 +573,23 @@ class InspectionPersistenceTest {
         });
         CountDownLatch firstValidated = new CountDownLatch(1);
         CountDownLatch releaseFirst = new CountDownLatch(1);
-        AtomicBoolean first = new AtomicBoolean(true);
-        doAnswer(call -> {
-            call.callRealMethod();
-            if (first.compareAndSet(true, false)) {
-                firstValidated.countDown();
-                assertTrue(releaseFirst.await(10, TimeUnit.SECONDS));
-            }
-            return null;
-        }).when(subscriptions).validateMonthlyAnalysisLimit(any(), any());
+        when(ai.analyze(any(), any(), any())).thenAnswer(call -> {
+            firstValidated.countDown();
+            assertTrue(releaseFirst.await(10, TimeUnit.SECONDS));
+            return GeminiVisionFixtures.success();
+        });
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<?> firstRequest = executor.submit(() -> service.analyzeInspection(ids[0], owner.getEmail()));
             assertTrue(firstValidated.await(10, TimeUnit.SECONDS));
             Future<?> secondRequest = executor.submit(() -> service.analyzeInspection(ids[1], owner.getEmail()));
-            assertThrows(TimeoutException.class, () -> secondRequest.get(300, TimeUnit.MILLISECONDS));
-            releaseFirst.countDown();
-            firstRequest.get(10, TimeUnit.SECONDS);
             ExecutionException failure = assertThrows(ExecutionException.class,
                     () -> secondRequest.get(10, TimeUnit.SECONDS));
             assertInstanceOf(IllegalStateException.class, failure.getCause());
-            assertTrue(failure.getCause().getMessage().contains("10"));
-            assertEquals(
-                    10L,
-                    usages
-                            .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                    owner.getId(),
-                                    START,
-                                    START.plusDays(1)
-                            )
-            );
+            releaseFirst.countDown();
+            firstRequest.get(10, TimeUnit.SECONDS);
+            assertEquals(0, wallets.account(owner).balances().get("ANALYSIS").available());
             assertNull(inspections.findById(ids[1]).orElseThrow().getAnalysisStartedAt());
             verify(ai, times(1)).analyze(any(), any(), any());
         } finally {
@@ -778,24 +730,9 @@ class InspectionPersistenceTest {
             AccountDeletionService.class
     })
     static class PersistenceConfig {
-        // These existing fixtures deliberately exercise the legacy monthly-quota
-        // compatibility path. Production requires CreditWalletService; the real
-        // wallet SQL/concurrency is covered by CreditWalletPersistenceTest.
-        @Bean CreditWalletService creditWalletService() { return mock(CreditWalletService.class); }
-        @Bean AnalysisCreditService analysisCreditService() { return mock(AnalysisCreditService.class); }
-        @Bean static org.springframework.beans.factory.config.BeanPostProcessor legacyQuotaFixture() {
-            return new org.springframework.beans.factory.config.BeanPostProcessor() {
-                @Override public Object postProcessBeforeInitialization(Object bean, String name) {
-                    if (bean instanceof SubscriptionService || bean instanceof DamageInspectionService) {
-                        org.springframework.test.util.ReflectionTestUtils.setField(bean, "creditWallets", null);
-                    }
-                    if (bean instanceof DamageInspectionService) {
-                        org.springframework.test.util.ReflectionTestUtils.setField(bean, "analysisCreditService", null);
-                    }
-                    return bean;
-                }
-            };
-        }
+        @Bean CreditWalletService creditWalletService(JdbcTemplate jdbc) { return new CreditWalletService(jdbc, CLOCK); }
+        @Bean JdbcTemplate jdbcTemplate(DataSource dataSource) { return new JdbcTemplate(dataSource); }
+
         @Bean
         static PropertySourcesPlaceholderConfigurer properties() {
             PropertySourcesPlaceholderConfigurer configurer =
@@ -810,9 +747,11 @@ class InspectionPersistenceTest {
             if (!url.matches("jdbc:postgresql://[^/]+/vehicle_inspector_test")) {
                 throw new IllegalArgumentException("Use a disposable database named vehicle_inspector_test.");
             }
-            return new DriverManagerDataSource(url,
+            var source = new DriverManagerDataSource(url + "?currentSchema=inspection_test",
                     System.getProperty("inspection.test.username", "postgres"),
                     System.getProperty("inspection.test.password", ""));
+            TestSchema.install(source, "inspection_test");
+            return source;
         }
 
         @Bean
@@ -821,7 +760,7 @@ class InspectionPersistenceTest {
             factory.setDataSource(dataSource);
             factory.setPackagesToScan(User.class.getPackageName());
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
-            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "create-drop"));
+            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "validate"));
             return factory;
         }
 
@@ -840,18 +779,5 @@ class InspectionPersistenceTest {
         @Bean VerificationCodeService verificationCodeService() { return mock(VerificationCodeService.class); }
         @Bean EmailService emailService() { return mock(EmailService.class); }
 
-        @Bean
-        SubscriptionService subscriptionService(
-                AnalysisUsageRepository usages,
-                VehicleRepository vehicles
-        ) {
-            return spy(
-                    new SubscriptionService(
-                            usages,
-                            vehicles,
-                            CLOCK
-                    )
-            );
-        }
     }
 }

@@ -32,7 +32,7 @@ class CreditWalletPersistenceTest {
     <T> T inTx(Supplier<T> action) {return tx.execute(status -> action.get());}
     void run(Runnable action) {tx.executeWithoutResult(status -> action.run());}
     LocalDateTime now(){return LocalDateTime.now(clock);}
-    @BeforeAll void schema() throws Exception { schema(23); }
+    @BeforeAll void schema() throws Exception { schema(24); }
     void schema(int lastVersion) throws Exception {
         String url=System.getProperty("credit.test.jdbc-url");
         var ds=new DriverManagerDataSource(url,System.getProperty("credit.test.username","credit_test"),"");
@@ -52,7 +52,12 @@ class CreditWalletPersistenceTest {
             sql=sql.replace("CREATE EXTENSION IF NOT EXISTS vector;","").replace("VECTOR(384)","REAL[]")
                     .replaceAll("(?s)CREATE INDEX idx_ai_knowledge_chunks_embedding.*?;","");
             if (version==14) {
-                jdbc.execute("INSERT INTO users(id,full_name,email,password,subscription_plan,email_verified,subscription_started_at,subscription_expires_at) VALUES (8001,'Legacy','legacy@example.com','unused','PLUS',TRUE,CURRENT_TIMESTAMP-INTERVAL '3 days',CURRENT_TIMESTAMP+INTERVAL '27 days')");
+                if (lastVersion == 19) {
+                    // Exercise the historical V14 allowance backfill only in the V19 fixture.
+                    jdbc.execute("INSERT INTO users(id,full_name,email,password,subscription_plan,email_verified,subscription_started_at,subscription_expires_at) VALUES (8001,'Legacy','legacy@example.com','unused','PLUS',TRUE,CURRENT_TIMESTAMP-INTERVAL '3 days',CURRENT_TIMESTAMP+INTERVAL '27 days')");
+                } else {
+                    jdbc.execute("INSERT INTO users(id,full_name,email,password,subscription_plan,email_verified) VALUES (8001,'Legacy','legacy@example.com','unused','FREE',TRUE)");
+                }
                 jdbc.execute("INSERT INTO analysis_credit_transactions(user_id,type,amount,product_id,external_transaction_id,created_at) VALUES (8001,'PURCHASE',5,'analysis_10','legacy-transaction',CURRENT_TIMESTAMP)");
                 jdbc.execute("INSERT INTO analysis_usages(user_id,started_at) VALUES (8001,CURRENT_TIMESTAMP),(8001,CURRENT_TIMESTAMP)");
                 for (int i=0;i<4;i++) jdbc.update("INSERT INTO vehicles(user_id,plate,brand,model,model_year,mileage,archived,primary_vehicle) VALUES (8001,?,'Test','Car',2024,0,FALSE,FALSE)","LEGACY"+i);
@@ -68,10 +73,10 @@ class CreditWalletPersistenceTest {
             run(() -> jdbc.execute(migration));
             if (version==14) {
                 assertEquals(5L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
-                assertEquals(3L,jdbc.queryForObject("SELECT periodic FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
+                assertEquals(lastVersion == 19 ? 3L : 0L,jdbc.queryForObject("SELECT periodic FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
                 assertEquals(3L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='SLOT'",Long.class));
                 assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM credit_purchases WHERE transaction_id='legacy-transaction'",Integer.class));
-                assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM credit_events WHERE reason='LEGACY_PERIOD'",Integer.class));
+                assertEquals(lastVersion == 19 ? 2 : 0,jdbc.queryForObject("SELECT COUNT(*) FROM credit_events WHERE reason='LEGACY_PERIOD'",Integer.class));
             }
             if (version==16) {
                 assertEquals(5L,jdbc.queryForObject("SELECT permanent FROM credit_wallets WHERE account_id='user:8001' AND resource='ANALYSIS'",Long.class));
@@ -87,10 +92,10 @@ class CreditWalletPersistenceTest {
         service=new CreditWalletService(jdbc,clock);
     }
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE credit_accounts,users,credit_subscription_periods,credit_subscription_cutover_rights,credit_subscription_legacy_allocations,credit_subscription_receipts,credit_subscription_period_identity CASCADE");
+        jdbc.execute("TRUNCATE credit_accounts,users CASCADE");
         clock.instant=Instant.parse("2026-10-19T10:00:00Z");
         // Fixtures below model purchases after the new writer was installed.
-        jdbc.update("UPDATE credit_subscription_cutover SET installed_at=?",java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(31))));
+        jdbc.update("UPDATE credit_purchase_cutover SET installed_at=?",java.sql.Timestamp.from(clock.instant.minus(Duration.ofDays(31))));
         user=createUser(9001);other=createUser(9002);
         service=new CreditWalletService(jdbc,clock,
                 new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(user.getBillingCustomerId()));
@@ -98,7 +103,11 @@ class CreditWalletPersistenceTest {
     User createUser(long id) {
         User u=new User("Credit test","credit"+id+"@example.com","unused");
         ReflectionTestUtils.setField(u,"id",id);
-        jdbc.update("INSERT INTO users(id,full_name,email,password,subscription_plan,email_verified,billing_customer_id) VALUES (?,?,?,?,'FREE',TRUE,?)",id,"Credit test",u.getEmail(),"unused",u.ensureBillingCustomerId());
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='users' AND column_name='subscription_plan')", Boolean.class))) {
+            jdbc.update("INSERT INTO users(id,full_name,email,password,subscription_plan,email_verified,billing_customer_id) VALUES (?,?,?,?,'FREE',TRUE,?)", id,"Credit test",u.getEmail(),"unused",u.ensureBillingCustomerId());
+            return u;
+        }
+        jdbc.update("INSERT INTO users(id,full_name,email,password,email_verified,billing_customer_id) VALUES (?,?,?,?,TRUE,?)",id,"Credit test",u.getEmail(),"unused",u.ensureBillingCustomerId());
         return u;
     }
     void buy(User u,String product,String transaction) {
@@ -321,7 +330,6 @@ class CreditWalletPersistenceTest {
         when(users.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
         when(users.findByBillingCustomerId(user.getBillingCustomerId())).thenReturn(Optional.of(user));
         when(users.findByBillingCustomerIdForUpdate(user.getBillingCustomerId())).thenReturn(Optional.of(user));
-        var subscriptions=mock(com.gorkem.vehicle_inspector.repository.BillingSubscriptionRepository.class);
         var events=mock(com.gorkem.vehicle_inspector.repository.BillingWebhookEventRepository.class);
         when(events.existsByProviderEventIdAndEnvironmentIn(anyString(),any())).thenAnswer(call -> {
             Collection<String> environments=call.getArgument(1);
@@ -335,8 +343,6 @@ class CreditWalletPersistenceTest {
                     ReflectionTestUtils.getField(event,"appUserId"),now(),ReflectionTestUtils.getField(event,"environment"));
             return event;
         });
-        var plans=mock(com.gorkem.vehicle_inspector.service.SubscriptionService.class);
-        when(plans.getEffectivePlan(user)).thenReturn(com.gorkem.vehicle_inspector.entity.SubscriptionPlan.FREE);
         var http=mock(org.springframework.web.client.RestTemplate.class);
         var response=new tools.jackson.databind.ObjectMapper().readTree("""
                 {"request_date":"2026-11-29T10:00:00Z","subscriber":{"non_subscriptions":{"eksper_analysis_5":[
@@ -347,7 +353,7 @@ class CreditWalletPersistenceTest {
                 eq(tools.jackson.databind.JsonNode.class),eq(user.getBillingCustomerId())))
                 .thenAnswer(i -> org.springframework.http.ResponseEntity.ok(new tools.jackson.databind.ObjectMapper().readTree(
                         response.toString().replace("2026-11-29T10:00:00Z",clock.instant.toString()))));
-        var billing=new com.gorkem.vehicle_inspector.service.BillingService(users,subscriptions,events,plans,
+        var billing=new com.gorkem.vehicle_inspector.service.BillingService(users,events,
                 new com.gorkem.vehicle_inspector.client.RevenueCatClient(http,"https://api.revenuecat.com/v1","server-secret"),
                 new com.gorkem.vehicle_inspector.service.billing.RevenueCatWebhookVerifier("webhook-secret","",clock),
                 new com.fasterxml.jackson.databind.ObjectMapper(),clock);

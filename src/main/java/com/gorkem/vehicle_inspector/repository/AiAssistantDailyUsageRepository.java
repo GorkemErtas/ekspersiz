@@ -17,9 +17,9 @@ public interface AiAssistantDailyUsageRepository extends JpaRepository<AiAssista
     @Modifying
     @Query(value = """
         INSERT INTO ai_assistant_daily_usage
-            (user_id, usage_date, successful_questions, out_of_scope_attempts,
+            (user_id, usage_date, out_of_scope_attempts,
              created_at, updated_at)
-        VALUES (:userId, :date, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        VALUES (:userId, :date, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         ON CONFLICT (user_id, usage_date) DO NOTHING
         """, nativeQuery = true)
     void ensureDailyRow(@Param("userId") Long userId, @Param("date") LocalDate date);

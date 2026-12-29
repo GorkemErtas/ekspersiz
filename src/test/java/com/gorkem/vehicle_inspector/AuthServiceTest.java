@@ -3,13 +3,11 @@ package com.gorkem.vehicle_inspector;
 import com.gorkem.vehicle_inspector.dto.request.LoginRequest;
 import com.gorkem.vehicle_inspector.dto.response.AuthResponse;
 import com.gorkem.vehicle_inspector.dto.response.UserResponse;
-import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
 import com.gorkem.vehicle_inspector.repository.UserRepository;
 import com.gorkem.vehicle_inspector.security.JwtService;
 import com.gorkem.vehicle_inspector.service.AuthService;
 import com.gorkem.vehicle_inspector.service.RegistrationService;
-import com.gorkem.vehicle_inspector.service.SubscriptionService;
 import com.gorkem.vehicle_inspector.service.GoogleAuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,8 +43,6 @@ class AuthServiceTest {
     private RegistrationService registrationService;
 
 
-    @Mock
-    private SubscriptionService subscriptionService;
 
     @Mock
     private GoogleAuthService googleAuthService;
@@ -61,31 +57,26 @@ class AuthServiceTest {
                 authenticationManager,
                 jwtService,
                 registrationService,
-                subscriptionService,
                 googleAuthService
         );
 
-        lenient().when(subscriptionService.getEffectivePlan(any(User.class)))
-                .thenAnswer(invocation ->
-                        ((User) invocation.getArgument(0)).getSubscriptionPlan()
-                );
     }
 
     @Test
-    void currentUserReturnsEffectivePlan() {
-        User user = mockUser(7L, SubscriptionPlan.PLUS);
+    void currentUserPreservesReleasedClientProfile() {
+        User user = mockUser(7L);
 
         when(userRepository.findByEmail("member@example.com"))
                 .thenReturn(Optional.of(user));
 
         UserResponse response = authService.getCurrentUser(" MEMBER@EXAMPLE.COM ");
 
-        assertEquals(SubscriptionPlan.PLUS, response.getSubscriptionPlan());
+        assertEquals("FREE", response.legacyPlan());
     }
 
     @Test
     void loginReturnsTokenAndIndividualPlan() {
-        User user = mockUser(3L, SubscriptionPlan.FREE);
+        User user = mockUser(3L);
         when(user.isEmailVerified()).thenReturn(true);
         when(userRepository.findByEmail("personal@example.com"))
                 .thenReturn(Optional.of(user));
@@ -99,7 +90,7 @@ class AuthServiceTest {
         AuthResponse response = authService.login(request);
 
         assertEquals("token", response.getAccessToken());
-        assertEquals(SubscriptionPlan.FREE, response.getSubscriptionPlan());
+        assertEquals("FREE", response.getSubscriptionPlan());
     }
 
     @Test
@@ -119,14 +110,13 @@ class AuthServiceTest {
         assertEquals(1, legacy.getAuthVersion());
     }
 
-    private User mockUser(Long id, SubscriptionPlan plan) {
+    private User mockUser(Long id) {
         User user = org.mockito.Mockito.mock(User.class);
         when(user.getId()).thenReturn(id);
         when(user.getFullName()).thenReturn("Test User");
         when(user.getEmail()).thenReturn(
                 id == 7L ? "member@example.com" : "personal@example.com"
         );
-        when(user.getSubscriptionPlan()).thenReturn(plan);
         return user;
     }
 }

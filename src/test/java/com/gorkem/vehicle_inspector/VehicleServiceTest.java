@@ -6,7 +6,7 @@ import com.gorkem.vehicle_inspector.entity.Vehicle;
 import com.gorkem.vehicle_inspector.repository.VehicleRepository;
 import com.gorkem.vehicle_inspector.repository.VehicleMileageRecordRepository;
 import com.gorkem.vehicle_inspector.service.UserLookup;
-import com.gorkem.vehicle_inspector.service.SubscriptionService;
+import com.gorkem.vehicle_inspector.service.CreditWalletService;
 import com.gorkem.vehicle_inspector.service.VehicleService;
 import com.gorkem.vehicle_inspector.service.VehicleTrackingInitializer;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,7 +27,7 @@ class VehicleServiceTest {
     private VehicleRepository vehicleRepository;
 
     @Mock
-    private SubscriptionService subscriptionService;
+    private CreditWalletService creditWallets;
 
     @Mock
     private UserLookup userLookup;
@@ -41,7 +41,7 @@ class VehicleServiceTest {
         service = new VehicleService(
                 vehicleRepository,
                 new com.gorkem.vehicle_inspector.service.VehicleAccessService(vehicleRepository),
-                subscriptionService,
+                creditWallets,
                 userLookup,
                 trackingInitializer,
                 mileageRecords,
@@ -94,7 +94,7 @@ class VehicleServiceTest {
         when(vehicleRepository.existsByPlate("35ABC123"))
                 .thenReturn(false);
 
-        when(subscriptionService.validateVehicleLimit(user)).thenReturn(activeCount);
+        when(creditWallets.validateSlots(user)).thenReturn(activeCount);
 
         when(vehicleRepository.save(any(Vehicle.class)))
                 .thenAnswer(invocation ->
@@ -114,7 +114,7 @@ class VehicleServiceTest {
         assertEquals(activeCount == 0, response.isPrimaryVehicle());
         verify(vehicleRepository, never()).countByUserIdAndArchivedFalse(anyLong());
 
-        verify(subscriptionService)
-                .validateVehicleLimit(user);
+        verify(creditWallets)
+                .validateSlots(user);
     }
 }

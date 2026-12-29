@@ -44,24 +44,6 @@ public class User {
     @Column(name = "auth_version", nullable = false)
     private long authVersion;
 
-    @Enumerated(EnumType.STRING)
-    @Column(
-            name = "subscription_plan",
-            nullable = false,
-            length = 20
-    )
-    private SubscriptionPlan subscriptionPlan;
-
-    @Column(
-            name = "subscription_started_at"
-    )
-    private LocalDateTime subscriptionStartedAt;
-
-    @Column(
-            name = "subscription_expires_at"
-    )
-    private LocalDateTime subscriptionExpiresAt;
-
     @Column(
             name = "billing_customer_id",
             unique = true,
@@ -98,7 +80,6 @@ public class User {
         this.fullName = fullName;
         this.email = email;
         this.password = password;
-        this.subscriptionPlan = SubscriptionPlan.FREE;
         this.billingCustomerId = UUID.randomUUID().toString();
         this.emailVerified = false;
     }
@@ -121,18 +102,6 @@ public class User {
 
     public long getAuthVersion() {
         return authVersion;
-    }
-
-    public SubscriptionPlan getSubscriptionPlan() {
-        return subscriptionPlan;
-    }
-
-    public LocalDateTime getSubscriptionStartedAt() {
-        return subscriptionStartedAt;
-    }
-
-    public LocalDateTime getSubscriptionExpiresAt() {
-        return subscriptionExpiresAt;
     }
 
     public String getBillingCustomerId() {
@@ -178,27 +147,6 @@ public class User {
         this.authVersion++;
     }
 
-    public void setSubscriptionPlan(
-            SubscriptionPlan subscriptionPlan
-    ) {
-        this.subscriptionPlan =
-                subscriptionPlan;
-    }
-
-    public void setSubscriptionStartedAt(
-            LocalDateTime subscriptionStartedAt
-    ) {
-        this.subscriptionStartedAt =
-                subscriptionStartedAt;
-    }
-
-    public void setSubscriptionExpiresAt(
-            LocalDateTime subscriptionExpiresAt
-    ) {
-        this.subscriptionExpiresAt =
-                subscriptionExpiresAt;
-    }
-
     public void setEmailVerificationCode(
             String emailVerificationCodeHash,
             LocalDateTime emailVerificationCodeExpiresAt
@@ -219,21 +167,5 @@ public class User {
         return emailVerificationCodeExpiresAt == null
                 || emailVerificationCodeExpiresAt
                 .isBefore(LocalDateTime.now());
-    }
-
-    public boolean hasActiveSubscription() {
-        if (subscriptionPlan == null
-                || subscriptionPlan
-                == SubscriptionPlan.FREE) {
-
-            return false;
-        }
-
-        if (subscriptionExpiresAt == null) {
-            return true;
-        }
-
-        return subscriptionExpiresAt
-                .isAfter(LocalDateTime.now());
     }
 }

@@ -15,7 +15,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,14 +42,13 @@ class DamageInspectionServiceTest {
 
     @Mock private DamageInspectionRepository inspections;
     @Mock private VehicleRepository vehicles;
-    @Mock private UserRepository users;
     @Mock private UserLookup context;
     @Mock private FileStorageService storage;
     @Mock private AiAnalysisClient ai;
     @Mock private GeminiInspectionReportService reports;
     @Mock private PlatformTransactionManager transactions;
-    @Mock private AnalysisUsageRepository analysisUsageRepository;
 
+    @Mock private CreditWalletService credits;
     private DamageInspectionService service;
     private User creator;
     private User actor;
@@ -78,7 +76,6 @@ class DamageInspectionServiceTest {
         lenient().when(inspections.save(any())).thenAnswer(call -> call.getArgument(0));
         lenient().when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
 
-        lenient().when(users.findByIdForUpdate(actor.getId())).thenReturn(Optional.of(actor));
         lenient().when(storage.resolveStoredFile("image.jpg")).thenReturn(Path.of("image.jpg"));
         lenient().when(storage.resolveStoredFile("context-image.jpg"))
                 .thenReturn(Path.of("context-image.jpg"));
@@ -86,13 +83,11 @@ class DamageInspectionServiceTest {
                 new ImageQualityResponse(true, "SUITABLE", "Fotoğraf analiz için uygun."));
 
         service = new DamageInspectionService(inspections, new VehicleAccessService(vehicles), context,
-                new InspectionAccessService(inspections), users, CLOCK,
-                storage, ai, reports, transactions,
-                new SubscriptionService(
-                        analysisUsageRepository,
-                        vehicles,
-                        CLOCK
-                ));
+                new InspectionAccessService(inspections), CLOCK,
+                storage, ai, reports, transactions, credits);
+        lenient().when(credits.reservationActive(any(), any())).thenReturn(true);
+        lenient().when(credits.reserve(any(), anyString(), anyString(), anyString()))
+                .thenAnswer(call -> new CreditWalletService.Reservation(java.util.UUID.randomUUID(), false));
     }
 
     @Test
@@ -108,7 +103,7 @@ class DamageInspectionServiceTest {
                 () -> service.validateInspectionImage(30L, actor.getEmail()));
         assertThrows(com.gorkem.vehicle_inspector.exception.DamageAnalysisUnavailableException.class,
                 () -> service.validateInspectionContextImage(30L, actor.getEmail()));
-        verifyNoInteractions(wallets, storage, reports, analysisUsageRepository);
+        verifyNoInteractions(wallets, storage, reports);
         verify(inspections, never()).save(any());
         assertEquals(InspectionStatus.PENDING, inspection.getStatus());
         assertNull(inspection.getAnalysisStartedAt());
@@ -160,7 +155,7 @@ class DamageInspectionServiceTest {
 
     @Test
     void obsoletePilotConfigurationCannotRestrictGeneralAccess() {
-        var wallet = mock(CreditWalletService.class);
+        var wallet = credits;
         var token = java.util.UUID.randomUUID();
         when(wallet.reserve(eq(actor), eq("ANALYSIS"), anyString(), anyString()))
                 .thenReturn(new CreditWalletService.Reservation(token, false));
@@ -180,18 +175,8 @@ class DamageInspectionServiceTest {
                 });
     }
 
-    @ParameterizedTest
-    @EnumSource(SubscriptionPlan.class)
-    void individualQuotaPreservesCreator(SubscriptionPlan plan) {
-        actor.setSubscriptionPlan(plan);
-        when(
-                analysisUsageRepository
-                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                actor.getId(),
-                                NOW.toLocalDate().withDayOfMonth(1).atStartOfDay(),
-                                NOW.toLocalDate().withDayOfMonth(1).plusMonths(1).atStartOfDay()
-                        )
-        ).thenReturn(0L);
+    @Test
+    void creditReservationPreservesCreator() {
         successfulAnalysis();
 
         var result = service.analyzeInspection(30L, actor.getEmail());
@@ -201,29 +186,7 @@ class DamageInspectionServiceTest {
         assertEquals(creator.getId(), result.getUserId());
         assertSame(creator, inspection.getUser());
         assertEquals(NOW, inspection.getAnalysisStartedAt());
-        verify(users).findByIdForUpdate(actor.getId());
-    }
-
-    @Test
-    void exhaustedFreeQuotaBlocksBeforeExternalCallsOrReservation() {
-        when(
-                analysisUsageRepository
-                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                eq(actor.getId()),
-                                any(LocalDateTime.class),
-                                any(LocalDateTime.class)
-                        )
-        ).thenReturn(1L);
-
-        assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
-
-        assertNull(inspection.getAnalysisStartedAt());
-        assertEquals(InspectionStatus.PENDING, inspection.getStatus());
-        verify(inspections, never()).save(any());
-        verify(ai).validateImage(Path.of("image.jpg"), "damage");
-        verify(ai).validateImage(Path.of("context-image.jpg"), "context");
-        verify(ai, never()).analyze(any(), any(), any());
-        verifyNoInteractions(reports);
+        verify(credits).reserve(actor, "ANALYSIS", "inspection:30", "inspection:30");
     }
 
     @Test
@@ -236,7 +199,6 @@ class DamageInspectionServiceTest {
         assertEquals(actor.getId(), result.getUserId());
         assertEquals(20L, result.getVehicleId());
         verify(vehicles).findByIdAndUserIdAndArchivedFalse(20L, actor.getId());
-        verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
@@ -277,25 +239,14 @@ class DamageInspectionServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
         assertThrows(ResourceNotFoundException.class, () -> service.uploadInspectionImage(30L, image(), actor.getEmail()));
         assertThrows(ResourceNotFoundException.class, () -> service.regenerateReport(30L, actor.getEmail()));
-        verify(ai).requireAvailable();
-        verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports, storage);
-        verifyNoInteractions(analysisUsageRepository);
+        verifyNoInteractions(ai, reports, storage, credits);
     }
 
     @Test
-    void personalAnalysisKeepsPersonalQuota() {
+    void personalAnalysisCommitsOneCredit() {
         successfulAnalysis();
-
         assertEquals(InspectionStatus.COMPLETED, service.analyzeInspection(30L, actor.getEmail()).getStatus());
-        verify(analysisUsageRepository)
-                .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        eq(actor.getId()),
-                        any(LocalDateTime.class),
-                        any(LocalDateTime.class)
-                );
-        verify(analysisUsageRepository)
-                .save(any(AnalysisUsage.class));
+        verify(credits).complete(eq(actor), any());
     }
 
     @Test
@@ -304,7 +255,6 @@ class DamageInspectionServiceTest {
         assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
@@ -322,47 +272,16 @@ class DamageInspectionServiceTest {
 
         verify(ai, never()).analyze(any(), any(), any());
         verify(ai, never()).analyze(any(), any(), any());
-        verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
-    void failedAnalysisRetainsReservationAndSameMonthRetryDoesNotConsumeAnotherSlot() {
-        when(storage.resolveStoredFile("image.jpg")).thenReturn(Path.of("image.jpg"));
+    void failedAnalysisReleasesCreditAndRetryRequiresANewReservation() {
         when(ai.analyze(any(), any(), any())).thenThrow(new IllegalStateException("AI unavailable"));
         assertEquals(InspectionStatus.FAILED, service.analyzeInspection(30L, actor.getEmail()).getStatus());
-        assertEquals(NOW, inspection.getAnalysisStartedAt());
-
         service.analyzeInspection(30L, actor.getEmail());
-
-        verify(analysisUsageRepository, times(1))
-                .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        eq(actor.getId()),
-                        any(LocalDateTime.class),
-                        any(LocalDateTime.class)
-                );
-        verify(analysisUsageRepository, times(1))
-                .save(any(AnalysisUsage.class));
-        verify(ai, times(2)).analyze(any(), any(), any());
-    }
-
-    @Test
-    void previousMonthFailedInspectionNeedsCurrentMonthQuota() {
-        inspection.setAnalysisStartedAt(NOW.minusMonths(1));
-        inspection.setStatus(InspectionStatus.FAILED);
-        when(
-                analysisUsageRepository
-                        .countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                                eq(actor.getId()),
-                                any(LocalDateTime.class),
-                                any(LocalDateTime.class)
-                        )
-        ).thenReturn(1L);
-        assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
-        assertEquals(NOW.minusMonths(1), inspection.getAnalysisStartedAt());
-        verify(ai).validateImage(Path.of("image.jpg"), "damage");
-        verify(ai).validateImage(Path.of("context-image.jpg"), "context");
-        verify(ai, never()).analyze(any(), any(), any());
-        verify(ai, never()).analyze(any(), any(), any());
+        verify(credits, times(2)).reserve(actor, "ANALYSIS", "inspection:30", "inspection:30");
+        verify(credits, times(2)).release(eq(actor), any());
+        verify(credits, never()).complete(any(), any());
     }
 
     @Test
@@ -402,8 +321,10 @@ class DamageInspectionServiceTest {
         assertThrows(IllegalStateException.class, () -> service.uploadInspectionImage(30L, image(), actor.getEmail()));
         assertThrows(IllegalStateException.class, () -> service.regenerateReport(30L, actor.getEmail()));
         verify(ai).requireAvailable();
-        verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports, storage);
+        verify(ai, never()).analyze(any(), any(), any());
+        verifyNoInteractions(reports);
+        verify(credits, times(2)).reserve(actor, "ANALYSIS", "inspection:30", "inspection:30");
+        verify(credits, times(2)).release(eq(actor), any());
     }
 
     @Test
@@ -411,18 +332,14 @@ class DamageInspectionServiceTest {
         inspection.setStatus(InspectionStatus.COMPLETED);
         inspection.setDamageSeverity(DamageSeverity.NONE);
         inspection.setAnalysisStartedAt(NOW);
-        assertThrows(IllegalStateException.class, () -> service.analyzeInspection(30L, actor.getEmail()));
-
-        var result = service.regenerateReport(30L, actor.getEmail());
+        var result = service.analyzeInspection(30L, actor.getEmail());
+        verify(credits).complete(eq(actor), any());
 
         assertEquals(ReportStatus.COMPLETED, result.getReportStatus());
         assertEquals("Görünür Hasar Tespit Edilmedi", result.getReport().title());
         assertEquals(creator.getId(), result.getUserId());
         assertEquals(NOW, inspection.getAnalysisStartedAt());
-        verify(ai).requireAvailable();
-        verifyNoMoreInteractions(ai);
-        verifyNoInteractions(reports);
-        verifyNoInteractions(analysisUsageRepository);
+        verifyNoInteractions(ai, reports);
     }
 
     @Test
@@ -437,7 +354,7 @@ class DamageInspectionServiceTest {
         assertEquals(InspectionStatus.COMPLETED, result.getStatus());
         assertEquals(ReportStatus.COMPLETED, result.getReportStatus());
         assertEquals(NOW, inspection.getAnalysisStartedAt());
-        verifyNoInteractions(ai, storage, analysisUsageRepository);
+        verifyNoInteractions(ai, storage);
     }
 
     @Test
@@ -532,13 +449,14 @@ class DamageInspectionServiceTest {
     }
 
     @Test
-    void invalidAiResponseIsTechnicalFailureAndKeepsQuotaReservationForRetry() {
+    void invalidAiResponseReleasesReservedCreditForRetry() {
         when(storage.resolveStoredFile("image.jpg")).thenReturn(Path.of("image.jpg"));
         when(ai.analyze(any(), any(), any())).thenReturn(new AiAnalysisResponse());
 
         var result = service.analyzeInspection(30L, actor.getEmail());
 
         assertEquals(InspectionStatus.FAILED, result.getStatus());
+        verify(credits).release(eq(actor), any());
         assertEquals(NOW, inspection.getAnalysisStartedAt());
         assertTrue(result.getAnalysisMessage().contains("geçerli ve tutarlı"));
         verifyNoInteractions(reports);
@@ -576,7 +494,6 @@ class DamageInspectionServiceTest {
         assertNull(inspection.getAnalysisStartedAt());
         verify(ai, never()).analyze(any(), any(), any());
         verify(ai, never()).analyze(any(), any(), any());
-        verifyNoInteractions(analysisUsageRepository);
     }
 
     @ParameterizedTest
@@ -615,7 +532,6 @@ class DamageInspectionServiceTest {
         assertTrue(inspection.getAnalysisMessage().contains("unavailable"));
         verify(ai, never()).analyze(any(), any(), any());
         verify(ai, never()).analyze(any(), any(), any());
-        verifyNoInteractions(analysisUsageRepository);
     }
 
     @Test
@@ -649,7 +565,7 @@ class DamageInspectionServiceTest {
                 () -> service.analyzeInspection(30L, actor.getEmail(), false, "SIDE"));
         verify(ai).requireAvailable();
         verifyNoMoreInteractions(ai);
-        verifyNoInteractions(storage, analysisUsageRepository);
+        verifyNoInteractions(storage);
     }
 
     @Test

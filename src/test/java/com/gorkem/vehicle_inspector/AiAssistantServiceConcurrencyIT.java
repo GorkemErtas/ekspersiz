@@ -28,12 +28,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /**
- * Real Spring transaction/JPA integration test for reserveQuestion().
+ * Real Spring transaction/JPA integration test for wallet reservations.
  * Explicit run: ./mvnw -Dtest=AiAssistantServiceConcurrencyIT test
  * Uses pgvector because the application's Flyway migrations require vector.
  */
 @DataJpaTest
-@Import({AiAssistantEntitlementService.class, AiAssistantServiceConcurrencyIT.ClockConfig.class})
+@Import({CreditWalletService.class, AiAssistantServiceConcurrencyIT.ClockConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers(disabledWithoutDocker = true)
@@ -54,25 +54,20 @@ class AiAssistantServiceConcurrencyIT {
 
     @TestConfiguration
     static class ClockConfig {
+        @Bean com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy sandbox() { return new com.gorkem.vehicle_inspector.service.billing.BillingSandboxPolicy(""); }
         @Bean Clock clock() { return Clock.system(ZoneId.of("Europe/Istanbul")); }
     }
 
-    @Autowired AiAssistantEntitlementService service;
+    @Autowired CreditWalletService wallets;
     @Autowired UserRepository users;
-    @Autowired AiAssistantQuotaReservationRepository reservations;
-    @Autowired AiAssistantAccessRepository access;
-    @MockitoBean UserLookup userLookup;
-    @MockitoBean SubscriptionService subscriptions;
-    // reserveQuestion exercises the retained quota path; the wallet bean is
-    // required by the current service and has separate real-SQL tests.
-    @MockitoBean CreditWalletService creditWallets;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
-    void realServiceAllowsOnlyFiveProReservationsAcrossTwentyWorkers() throws Exception {
+    void onlyOneAssistantReservationCanHoldTheLastCreditAcrossTwentyWorkers() throws Exception {
         User user = users.saveAndFlush(new User("Worker", "worker@example.com", "password"));
-        access.saveAndFlush(new AiAssistantAccess(user, java.time.LocalDateTime.now()));
-        when(userLookup.requireUser(user.getEmail())).thenReturn(user);
-        when(subscriptions.getEffectivePlan(any(User.class))).thenReturn(SubscriptionPlan.PRO);
+        wallets.account(user);
+        jdbc.update("UPDATE credit_wallets SET permanent=1 WHERE account_id=? AND resource='ASSISTANT'",
+                "user:" + user.getId());
 
         ExecutorService pool = Executors.newFixedThreadPool(20);
         CountDownLatch ready = new CountDownLatch(20);
@@ -85,10 +80,10 @@ class AiAssistantServiceConcurrencyIT {
                     if (!start.await(20, TimeUnit.SECONDS))
                         throw new IllegalStateException("Concurrent workers did not start");
                     try {
-                        service.reserveQuestion(user.getEmail());
+                        wallets.reserve(user, "ASSISTANT", UUID.randomUUID().toString(), "request");
                         return true;
                     } catch (IllegalStateException quotaReached) {
-                        if (!quotaReached.getMessage().contains("kota")) throw quotaReached;
+                        if (!quotaReached.getMessage().contains("Devam eden")) throw quotaReached;
                         return false;
                     }
                 }));
@@ -98,11 +93,9 @@ class AiAssistantServiceConcurrencyIT {
             int accepted = 0;
             for (Future<Boolean> future : futures)
                 if (future.get(90, TimeUnit.SECONDS)) accepted++;
-            assertEquals(5, accepted);
-            long active = reservations.countActive(
-                    user.getId(), java.time.LocalDate.now(ZoneId.of("Europe/Istanbul")),
-                    java.time.LocalDateTime.now(ZoneId.of("Europe/Istanbul")));
-            assertEquals(5, active);
+            assertEquals(1, accepted);
+            assertEquals(0, wallets.account(user).balances().get("ASSISTANT").available());
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM credit_reservations WHERE user_id=? AND state='RESERVED'", Integer.class, user.getId()));
         } finally {
             start.countDown();
             pool.shutdownNow();

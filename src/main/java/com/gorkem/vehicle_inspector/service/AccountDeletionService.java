@@ -26,11 +26,9 @@ public class AccountDeletionService {
     private final AppNotificationRepository notificationRepository;
     private final DeviceTokenRepository deviceTokenRepository;
     private final AnalysisUsageRepository analysisUsageRepository;
-    private final BillingSubscriptionRepository billingSubscriptionRepository;
     private final PasswordResetCodeRepository passwordResetCodeRepository;
     private final AiAssistantAccessRepository aiAssistantAccessRepository;
     private final AiAssistantDailyUsageRepository aiAssistantDailyUsageRepository;
-    private final AiAssistantQuotaReservationRepository aiAssistantQuotaReservationRepository;
     private final FileStorageService fileStorageService;
 
     public AccountDeletionService(
@@ -43,11 +41,9 @@ public class AccountDeletionService {
             AppNotificationRepository notificationRepository,
             DeviceTokenRepository deviceTokenRepository,
             AnalysisUsageRepository analysisUsageRepository,
-            BillingSubscriptionRepository billingSubscriptionRepository,
             PasswordResetCodeRepository passwordResetCodeRepository,
             AiAssistantAccessRepository aiAssistantAccessRepository,
             AiAssistantDailyUsageRepository aiAssistantDailyUsageRepository,
-            AiAssistantQuotaReservationRepository aiAssistantQuotaReservationRepository,
             FileStorageService fileStorageService
     ) {
         this.userRepository = userRepository;
@@ -59,11 +55,9 @@ public class AccountDeletionService {
         this.notificationRepository = notificationRepository;
         this.deviceTokenRepository = deviceTokenRepository;
         this.analysisUsageRepository = analysisUsageRepository;
-        this.billingSubscriptionRepository = billingSubscriptionRepository;
         this.passwordResetCodeRepository = passwordResetCodeRepository;
         this.aiAssistantAccessRepository = aiAssistantAccessRepository;
         this.aiAssistantDailyUsageRepository = aiAssistantDailyUsageRepository;
-        this.aiAssistantQuotaReservationRepository = aiAssistantQuotaReservationRepository;
         this.fileStorageService = fileStorageService;
     }
 
@@ -124,14 +118,12 @@ public class AccountDeletionService {
          */
         deviceTokenRepository.deleteAllByUserId(userId);
         analysisUsageRepository.deleteAllByUserId(userId);
-        billingSubscriptionRepository.deleteByUserId(userId);
         passwordResetCodeRepository.deleteByUserId(userId);
 
         /*
          * AI assistant tables hold their own user FKs. Remove these rows
          * in the same transaction before deleting the parent user.
          */
-        aiAssistantQuotaReservationRepository.deleteAllByUserId(userId);
         aiAssistantDailyUsageRepository.deleteAllByUserId(userId);
         aiAssistantAccessRepository.deleteAllByUserId(userId);
 

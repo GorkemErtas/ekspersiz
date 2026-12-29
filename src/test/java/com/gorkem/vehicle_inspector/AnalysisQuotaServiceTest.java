@@ -1,110 +1,21 @@
 package com.gorkem.vehicle_inspector;
 
-import com.gorkem.vehicle_inspector.dto.response.AnalysisQuotaResponse;
-import com.gorkem.vehicle_inspector.entity.SubscriptionPlan;
 import com.gorkem.vehicle_inspector.entity.User;
-import com.gorkem.vehicle_inspector.repository.AnalysisUsageRepository;
-import com.gorkem.vehicle_inspector.service.AnalysisQuotaService;
-import com.gorkem.vehicle_inspector.service.UserLookup;
-import com.gorkem.vehicle_inspector.service.SubscriptionService;
-import org.junit.jupiter.api.BeforeEach;
+import com.gorkem.vehicle_inspector.service.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.time.Clock;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
 class AnalysisQuotaServiceTest {
-
-    @Mock
-    private UserLookup userLookup;
-
-    @Mock
-    private SubscriptionService subscriptions;
-
-    @Mock
-    private AnalysisUsageRepository usages;
-
-    private AnalysisQuotaService service;
-    private User user;
-
-    private final Clock clock = Clock.fixed(
-            Instant.parse("2026-09-16T09:00:00Z"),
-            ZoneOffset.UTC
-    );
-
-    @BeforeEach
-    void setUp() {
-        service = new AnalysisQuotaService(
-                userLookup,
-                subscriptions,
-                usages,
-                clock
-        );
-
-        user = new User(
-                "Test User",
-                "user@example.com",
-                "password"
-        );
-
-        ReflectionTestUtils.setField(
-                user,
-                "id",
-                42L
-        );
-
-        when(userLookup.requireUser("user@example.com"))
-                .thenReturn(user);
-    }
-
     @Test
-    void personalQuotaContainsOnlySubscriptionLimit() {
-
-        when(subscriptions.getEffectivePlan(user))
-                .thenReturn(SubscriptionPlan.FREE);
-
-        when(subscriptions.monthlyAnalysisLimit(SubscriptionPlan.FREE))
-                .thenReturn(1);
-
-        when(
-                usages.countByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThan(
-                        42L,
-                        LocalDateTime.of(2026, 9, 1, 0, 0),
-                        LocalDateTime.of(2026, 10, 1, 0, 0)
-                )
-        ).thenReturn(1L);
-
-        AnalysisQuotaResponse result =
-                service.getQuota("user@example.com");
-
-        assertEquals(
-                SubscriptionPlan.FREE,
-                result.plan()
-        );
-
-        assertEquals(
-                1,
-                result.used()
-        );
-
-        assertEquals(
-                1,
-                result.limit()
-        );
-
-        assertEquals(
-                0,
-                result.remaining()
-        );
+    void remainingUsesSpendableCreditsAfterDebt() {
+        var user = new User("Owner", "owner@example.com", "password");
+        var users = mock(UserLookup.class);
+        var wallets = mock(CreditWalletService.class);
+        when(users.requireUser(user.getEmail())).thenReturn(user);
+        when(wallets.account(user)).thenReturn(new CreditWalletService.Account("user:1", true,
+                Map.of("ANALYSIS", new CreditWalletService.Balance(5, 3, 2)), 0, 1));
+        assertEquals(3, new AnalysisQuotaService(users, wallets).getQuota(user.getEmail()).remaining());
     }
 }
