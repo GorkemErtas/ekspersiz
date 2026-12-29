@@ -61,6 +61,23 @@ def get_assistant_retriever():
     return _assistant_retriever
 
 
+@app.get("/ready")
+def deployment_readiness():
+    # The public probe returns only a status. Never download a model or call Gemini.
+    if os.getenv("ASSISTANT_EMBEDDING_LOCAL_ONLY", "false").lower() != "true":
+        raise HTTPException(status_code=503, detail="Not ready")
+    if os.getenv("DAMAGE_ANALYSIS_ENABLED", "true").lower() == "true" and vision_runtime.status() != "READY":
+        raise HTTPException(status_code=503, detail="Not ready")
+    if assistant_readiness()["status"] != "READY":
+        raise HTTPException(status_code=503, detail="Not ready")
+    try:
+        get_assistant_retriever().embedder.warmup()
+    except Exception:
+        logger.exception("Local embedding model failed readiness.")
+        raise HTTPException(status_code=503, detail="Not ready")
+    return {"status": "READY"}
+
+
 @app.get("/api/v1/assistant/readiness")
 def assistant_readiness():
     try:

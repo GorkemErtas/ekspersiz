@@ -33,16 +33,17 @@ class PgVectorKnowledgeStore:
         )
 
     @contextmanager
-    def _connection(self):
+    def _connection(self, **options):
         try:
             import psycopg
         except ImportError as exc:
             raise RuntimeError("psycopg is required for pgvector retrieval") from exc
-        with psycopg.connect(self.database_url) as connection:
+        with psycopg.connect(self.database_url, **options) as connection:
             yield connection
 
     def readiness(self) -> dict[str, object]:
-        with self._connection() as connection, connection.cursor() as cursor:
+        with self._connection(connect_timeout=5, options="-c statement_timeout=5000") as connection, \
+                connection.cursor() as cursor:
             cursor.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
             vector_enabled = bool(cursor.fetchone()[0])
             cursor.execute(

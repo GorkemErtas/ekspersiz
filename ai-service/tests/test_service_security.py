@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import FastAPI, Request
+import main
 from app.service_security import ServiceSecurityMiddleware
 
 KEY = b"test-service-key-at-least-32-characters"
@@ -79,3 +80,33 @@ class ServiceSecurityTest(unittest.IsolatedAsyncioTestCase):
                                   chunks=(payload,))
         self.assertEqual(200, status)
         self.assertEqual(1, self.operations)
+
+
+class DeploymentReadinessTest(unittest.IsolatedAsyncioTestCase):
+    async def test_readiness_checks_configuration_storage_and_model(self):
+        with patch.dict(os.environ, {"AI_SERVICE_API_KEY": KEY.decode(),
+                                     "ASSISTANT_EMBEDDING_LOCAL_ONLY": "true",
+                                     "DAMAGE_ANALYSIS_ENABLED": "true"}), \
+                patch.object(main.vision_runtime, "status", return_value="READY") as vision, \
+                patch.object(main, "assistant_readiness", return_value={"status": "READY"}) as storage, \
+                patch.object(main, "get_assistant_retriever") as retriever:
+            app = main.app.build_middleware_stack()
+            self.assertEqual(200, (await request(app, "/ready", method="GET"))[0])
+            retriever.return_value.embedder.warmup.assert_called_once()
+            self.assertEqual(401, (await request(app, "/api/v1/assistant/readiness", method="GET"))[0])
+            retriever.return_value.embedder.warmup.side_effect = RuntimeError()
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            storage.return_value = {"status": "NOT_READY"}
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            vision.return_value = "UNAVAILABLE"
+            storage.reset_mock()
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            storage.assert_not_called()
+            os.environ["ASSISTANT_EMBEDDING_LOCAL_ONLY"] = "false"
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+
+    async def test_missing_key_blocks_readiness_but_not_liveness(self):
+        with patch.dict(os.environ, {"AI_SERVICE_API_KEY": ""}):
+            app = main.app.build_middleware_stack()
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            self.assertEqual(200, (await request(app, "/health", method="GET"))[0])

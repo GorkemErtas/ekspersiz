@@ -18,6 +18,8 @@ class ServiceSecurityMiddleware:
             return await self.app(scope, receive, send)
         if scope["path"] == "/health" and scope["method"] in {"GET", "HEAD"}:
             return await self.app(scope, receive, send)
+        if scope["path"] == "/ready" and scope["method"] == "GET" and len(self.secret) >= 32:
+            return await self.app(scope, receive, send)
 
         if len(self.secret) < 32:
             return await JSONResponse(
