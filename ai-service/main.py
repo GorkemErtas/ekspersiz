@@ -63,17 +63,18 @@ def get_assistant_retriever():
 
 @app.get("/ready")
 def deployment_readiness():
-    # The public probe returns only a status. Never download a model or call Gemini.
+    # Railway also polls this route on running replicas. Keep it local and cheap:
+    # no database traffic, model allocation, or paid provider calls. The container
+    # startup preflight verifies the actual database and local model separately.
     if os.getenv("ASSISTANT_EMBEDDING_LOCAL_ONLY", "false").lower() != "true":
+        raise HTTPException(status_code=503, detail="Not ready")
+    if not os.getenv("DATABASE_URL"):
         raise HTTPException(status_code=503, detail="Not ready")
     if os.getenv("DAMAGE_ANALYSIS_ENABLED", "true").lower() == "true" and vision_runtime.status() != "READY":
         raise HTTPException(status_code=503, detail="Not ready")
-    if assistant_readiness()["status"] != "READY":
-        raise HTTPException(status_code=503, detail="Not ready")
     try:
-        get_assistant_retriever().embedder.warmup()
-    except Exception:
-        logger.exception("Local embedding model failed readiness.")
+        AssistantSettings.from_env()
+    except (ValueError, TypeError):
         raise HTTPException(status_code=503, detail="Not ready")
     return {"status": "READY"}
 

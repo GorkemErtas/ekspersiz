@@ -83,27 +83,42 @@ class ServiceSecurityTest(unittest.IsolatedAsyncioTestCase):
 
 
 class DeploymentReadinessTest(unittest.IsolatedAsyncioTestCase):
-    async def test_readiness_checks_configuration_storage_and_model(self):
+    async def test_readiness_checks_configuration_without_database_or_model(self):
         with patch.dict(os.environ, {"AI_SERVICE_API_KEY": KEY.decode(),
                                      "ASSISTANT_EMBEDDING_LOCAL_ONLY": "true",
+                                     "DATABASE_URL": "postgresql://test/railway",
                                      "DAMAGE_ANALYSIS_ENABLED": "true"}), \
                 patch.object(main.vision_runtime, "status", return_value="READY") as vision, \
-                patch.object(main, "assistant_readiness", return_value={"status": "READY"}) as storage, \
+                patch.object(main, "PgVectorKnowledgeStore") as storage, \
                 patch.object(main, "get_assistant_retriever") as retriever:
+            storage.return_value.readiness.return_value = {
+                "pgvector": True, "active_documents": 3, "active_chunks": 19,
+                "embedding_dimensions": 384,
+            }
             app = main.app.build_middleware_stack()
-            self.assertEqual(200, (await request(app, "/ready", method="GET"))[0])
-            retriever.return_value.embedder.warmup.assert_called_once()
+            for _ in range(20):
+                self.assertEqual(200, (await request(app, "/ready", method="GET"))[0])
+            retriever.assert_not_called()
+            storage.assert_not_called()
             self.assertEqual(401, (await request(app, "/api/v1/assistant/readiness", method="GET"))[0])
-            retriever.return_value.embedder.warmup.side_effect = RuntimeError()
-            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
-            storage.return_value = {"status": "NOT_READY"}
-            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            storage.assert_not_called()
+            self.assertEqual(200, (await request(app, "/api/v1/assistant/readiness", method="GET",
+                                                 headers=((b"x-ai-service-key", KEY),)))[0])
+            storage.assert_called_once()
+            storage.return_value.readiness.assert_called_once()
             vision.return_value = "UNAVAILABLE"
             storage.reset_mock()
             self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
-            storage.assert_not_called()
+            vision.return_value = "READY"
+            os.environ["DATABASE_URL"] = ""
+            self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            os.environ["DATABASE_URL"] = "postgresql://test/railway"
+            with patch.dict(os.environ, {"ASSISTANT_RETRIEVAL_FINAL_K": "999"}):
+                self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
             os.environ["ASSISTANT_EMBEDDING_LOCAL_ONLY"] = "false"
             self.assertEqual(503, (await request(app, "/ready", method="GET"))[0])
+            storage.assert_not_called()
+            retriever.assert_not_called()
 
     async def test_missing_key_blocks_readiness_but_not_liveness(self):
         with patch.dict(os.environ, {"AI_SERVICE_API_KEY": ""}):

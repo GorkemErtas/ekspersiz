@@ -42,4 +42,6 @@ USER ekspersiz
 
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Verify the real storage and embedding model before accepting traffic, in a
+# separate Python process whose resident memory is reclaimed before Uvicorn starts.
+CMD ["sh", "-c", "python -m scripts.check_startup_readiness && exec uvicorn main:app --host 0.0.0.0 --port 8000"]
